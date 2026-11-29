@@ -54,6 +54,7 @@ export function mountAdvance(root, { planner = false } = {}) {
         <span data-count></span>
       </div>
       <span class="adv-sp"></span>
+      <button class="btn sm" data-export title="ดาวน์โหลดไฟล์ PDF ที่มีแถบสีเหลืองตามที่เห็นบนจอ">⬇️ PDF แบบไฮไลต์</button>
       <div class="adv-zoom"><button data-z="-1" title="ย่อ">−</button><span data-zl>100%</span><button data-z="1" title="ขยาย">+</button></div>
     </div>
     <div class="adv-pages"></div>`;
@@ -65,8 +66,10 @@ export function mountAdvance(root, { planner = false } = {}) {
   let pages = [], marks = new Map(), marksReady = false, zoom = +store.get("zoom") || 1, seq = 0, tool = "", loadSeq = 0;
   const lit = (r) => (marks.has(r.sig) ? marks.get(r.sig) : r.auto);
 
+  let curRec = null;
   async function load(rec) {
     const my = ++loadSeq;
+    curRec = rec;
     bar.hidden = true;
     if (!rec) { pages = []; msg("ยังไม่มีไฟล์ภารกิจล่วงหน้า"); return; }
     if (!/\.pdf$/i.test(rec.file_name || "") && rec.mime_type !== "application/pdf") { pages = []; msg("ไฟล์นี้ไม่ใช่ PDF — ดาวน์โหลดเพื่อเปิดดู"); return; }
@@ -190,5 +193,67 @@ export function mountAdvance(root, { planner = false } = {}) {
     }
   });
 
+  // ---------- ดาวน์โหลด PDF แบบไฮไลต์ (ภาพแต่ละหน้า + แถบเหลือง ขนาดหน้าเท่าต้นฉบับ) ----------
+  const expBtn = root.querySelector("[data-export]");
+  expBtn.addEventListener("click", async () => {
+    if (!pages.length || expBtn.disabled) return;
+    const label = expBtn.textContent;
+    expBtn.disabled = true;
+    try {
+      const out = [];
+      for (const [i, p] of pages.entries()) {
+        expBtn.textContent = `กำลังสร้าง ${i + 1}/${pages.length}…`;
+        const base = p.page.getViewport({ scale: 1 });
+        const scale = Math.min(3, 2600 / base.width);           // ~2600px กว้าง → พิมพ์/ซูมยังคม
+        const vp = p.page.getViewport({ scale });
+        const cv = document.createElement("canvas");
+        cv.width = Math.round(vp.width); cv.height = Math.round(vp.height);
+        const ctx = cv.getContext("2d");
+        ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, cv.width, cv.height);
+        await p.page.render({ canvasContext: ctx, viewport: vp }).promise;
+        ctx.globalCompositeOperation = "multiply";
+        for (const r of p.rows) {
+          if (r.isDate || !lit(r)) continue;
+          const [x1, y1, x2, y2] = vp.convertToViewportRectangle([p.cols[0], r.bottom, p.cols[p.cols.length - 1], r.top]);
+          ctx.fillStyle = marks.get(r.sig) === true ? "rgba(255,200,0,.55)" : "rgba(255,226,0,.5)";
+          ctx.fillRect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1));
+        }
+        const jpg = await new Promise((res) => cv.toBlob(res, "image/jpeg", 0.88));
+        out.push({ w: base.width, h: base.height, pw: cv.width, ph: cv.height, data: new Uint8Array(await jpg.arrayBuffer()) });
+      }
+      const name = String(curRec?.file_name || "ภารกิจล่วงหน้า.pdf").replace(/\.pdf$/i, "") + " (ไฮไลต์).pdf";
+      const url = URL.createObjectURL(imagesToPdf(out));
+      const a = Object.assign(document.createElement("a"), { href: url, download: name });
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    } catch (e) {
+      alert("สร้างไฟล์ไม่สำเร็จ: " + (e.message || e));
+    } finally { expBtn.disabled = false; expBtn.textContent = label; }
+  });
+
   return { load };
+}
+
+// PDF อย่างง่าย: 1 รูป JPEG ต่อหน้า (ขนาดหน้า w×h pt) — ไม่ต้องใช้ไลบรารีเพิ่ม
+export function imagesToPdf(imgs) {
+  const enc = new TextEncoder(), chunks = [], offs = [];
+  let len = 0;
+  const put = (x) => { const b = typeof x === "string" ? enc.encode(x) : x; chunks.push(b); len += b.length; };
+  const obj = (n, body) => { offs[n] = len; put(`${n} 0 obj\n`); body(); put("\nendobj\n"); };
+  const n = imgs.length, pageId = (i) => 3 + i * 3;
+  put("%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
+  obj(1, () => put("<< /Type /Catalog /Pages 2 0 R >>"));
+  obj(2, () => put(`<< /Type /Pages /Count ${n} /Kids [${imgs.map((_, i) => `${pageId(i)} 0 R`).join(" ")}] >>`));
+  imgs.forEach((im, i) => {
+    const p = pageId(i), c = p + 1, x = p + 2, W = +im.w.toFixed(2), H = +im.h.toFixed(2);
+    obj(p, () => put(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /XObject << /Im0 ${x} 0 R >> >> /Contents ${c} 0 R >>`));
+    const cs = `q ${W} 0 0 ${H} 0 0 cm /Im0 Do Q`;
+    obj(c, () => put(`<< /Length ${cs.length} >>\nstream\n${cs}\nendstream`));
+    obj(x, () => { put(`<< /Type /XObject /Subtype /Image /Width ${im.pw} /Height ${im.ph} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${im.data.length} >>\nstream\n`); put(im.data); put("\nendstream"); });
+  });
+  const total = 3 + n * 3, xref = len;
+  put(`xref\n0 ${total}\n0000000000 65535 f \n`);
+  for (let k = 1; k < total; k++) put(String(offs[k]).padStart(10, "0") + " 00000 n \n");
+  put(`trailer\n<< /Size ${total} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  return new Blob(chunks, { type: "application/pdf" });
 }
