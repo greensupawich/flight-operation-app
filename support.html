@@ -52,6 +52,9 @@
   table.sr tr.r-yel td{background:var(--sr-yel)}   table.sr tr.r-yel td:first-child{box-shadow:inset 4px 0 0 var(--sr-yel-b)}
   table.sr tr.r-grn td{background:var(--sr-grn)}   table.sr tr.r-grn td:first-child{box-shadow:inset 4px 0 0 var(--sr-grn-b)}
   table.sr tr.saving td{opacity:.7}
+  /* แถวที่เพิ่ง เพิ่ม / ย้ายวันที่ — กะพริบให้เห็นว่าอยู่ตรงไหน */
+  @keyframes srFlash{0%,60%{outline:3px solid var(--primary)}100%{outline:3px solid transparent}}
+  table.sr tr.flash{animation:srFlash 2.2s ease-out;outline-offset:-3px}
   /* ภารกิจที่เลยวันแล้ว: ไม่ขีดทับชื่อ (ผู้ใช้ขอเอาออก 24 พ.ย. 69) — class "past" ยังติดไว้ เผื่อใช้ทีหลัง */
   table.sr td.empty{padding:30px;text-align:center;color:var(--faint)}
   table.sr td.rm button .tx{margin-inline-start:3px}
@@ -90,15 +93,14 @@
     </div>
     <div id="body">
       <div class="bar">
-        <label for="month" style="margin:0">เดือน</label><input type="month" id="month">
-        <button class="btn sm ghost" id="thisMonth">เดือนนี้</button>
-        <label style="margin:0;display:inline-flex;align-items:center;gap:6px"><input type="checkbox" id="showAll"> แสดงทุกเดือน</label>
+        <button class="btn sm ghost" id="toToday" title="เลื่อนไปรายการวันนี้ / ใกล้วันนี้ที่สุด">📅 ไปวันนี้</button>
         <label style="margin:0;display:inline-flex;align-items:center;gap:6px"><input type="checkbox" id="onlyOpen"> เฉพาะที่ยังไม่เสร็จ</label>
         <input id="find" placeholder="ค้นหา ภารกิจ / เส้นทาง / หน่วยงาน / ผู้รับผิดชอบ / หมายเหตุ" style="width:280px;max-width:100%">
         <span class="sp"></span>
         <button class="btn sm primary" id="addRow">+ เพิ่มแถว</button>
       </div>
       <div class="legend" id="legend"></div>
+      <div class="msg" id="msg" style="margin:-4px 0 8px"></div>
       <div class="srwrap"><table class="sr">
         <colgroup><col class="c-dt"><col class="c-ms"><col class="c-rt"><col class="c-ag"><col class="c-doc">
           <col class="c-ck"><col class="c-ck"><col class="c-ck"><col class="c-ow"><col class="c-rk"><col class="c-rm"></colgroup>
@@ -110,7 +112,6 @@
         </thead>
         <tbody id="rows"><tr><td colspan="11" class="empty">กำลังโหลด…</td></tr></tbody>
       </table></div>
-      <div class="msg" id="msg"></div>
     </div>
   </div>
 </main>
@@ -136,7 +137,6 @@
   const pad = (n) => String(n).padStart(2, "0");
   const now = new Date();
   const todayStr = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-  const thisMonth = todayStr.slice(0, 7);
   const $ = (id) => document.getElementById(id);
   const msg = (t, cls = "") => { const m = $("msg"); m.className = "msg " + cls; m.textContent = t; };
   let rows = [];
@@ -169,14 +169,12 @@
       return;
     }
     rows = data || [];
-    render();
+    render(); toToday();
   }
 
   function visible() {
-    const all = $("showAll").checked, ym = $("month").value || thisMonth;
     const q = $("find").value.trim().toLowerCase(), open = $("onlyOpen").checked;
-    return rows.filter((r) => (all || !r.req_date || r.req_date.slice(0, 7) === ym)
-      && (!open || colorOf(r) !== "grn")
+    return rows.filter((r) => (!open || colorOf(r) !== "grn")
       && (!q || [r.mission, r.route, r.agency, r.owner, r.remark].some((v) => String(v || "").toLowerCase().includes(q))))
       .sort(byDate);
   }
@@ -207,7 +205,7 @@
       <span><i class="ly"></i>ทำแล้ว เซ็น/ส่ง ยังไม่ครบ <b>${cnt.yel}</b></span>
       <span><i class="lg"></i>ครบแล้ว / ไม่มีเอกสาร <b>${cnt.grn}</b></span>
       ${cnt[""] ? `<span>ยังไม่เลือกเอกสาร <b>${cnt[""]}</b></span>` : ""}
-      <span>· ${list.length} รายการ${$("showAll").checked ? " (ทุกเดือน)" : ""}</span>`;
+      <span>· ${list.length} รายการ</span>`;
     $("rows").innerHTML = list.length ? list.map(rowHTML).join("")
       : `<tr><td colspan="11" class="empty">ยังไม่มีรายการ — กด "+ เพิ่มแถว"</td></tr>`;
   }
@@ -224,7 +222,10 @@
     Object.assign(r, patch);
     msg("บันทึกแล้ว", "ok");
     // สีแถว/ช่องติ๊กเปลี่ยนตามเอกสาร → วาดเฉพาะแถวนี้ใหม่ (ไม่ทำให้ช่องอื่นเสียโฟกัส) · ย้ายเดือน/เรียงใหม่เมื่อเปลี่ยนวันที่
-    if (f === "req_date") return render();
+    if (f === "req_date") {
+      render(); reveal(id); msg("บันทึกแล้ว — แถวย้ายไปตามวันที่", "ok");   // เรียงใหม่ → เลื่อนตามไปที่แถว
+      return;
+    }
     const fresh = document.createElement("tbody");
     fresh.innerHTML = rowHTML(r);
     const nt = fresh.firstElementChild;
@@ -235,6 +236,14 @@
     } else tr.className = nt.className;
     if ($("onlyOpen").checked && colorOf(r) === "grn") return render();   // เสร็จแล้ว → หายจากมุมมอง "ยังไม่เสร็จ"
     updateLegend();
+  }
+  // เลื่อนจอไปที่แถว + กะพริบ (หลังเพิ่มแถว / เปลี่ยนวันที่ แถวไปอยู่ตามลำดับวันที่ ไม่ใช่ท้ายตาราง)
+  function reveal(id, focusField) {
+    const tr = rowsEl.querySelector(`tr[data-id="${id}"]`);
+    if (!tr) return;
+    tr.scrollIntoView({ block: "center", behavior: "smooth" });
+    tr.classList.remove("flash"); void tr.offsetWidth; tr.classList.add("flash");
+    if (focusField) tr.querySelector(`[data-f="${focusField}"]`)?.focus({ preventScroll: true });
   }
   function updateLegend() {
     const list = visible(), cnt = { red: 0, yel: 0, grn: 0, "": 0 };
@@ -265,22 +274,22 @@
   });
 
   $("addRow").addEventListener("click", async () => {
-    const ym = $("month").value || thisMonth;
-    const date = $("showAll").checked || ym === thisMonth ? todayStr : `${ym}-01`;
-    const { data, error } = await supabase.from("support_requests").insert({ req_date: date }).select().single();
-    if (error) return msg("เพิ่มแถวไม่สำเร็จ: " + error.message, "err");
+    const { data, error } = await supabase.from("support_requests").insert({ req_date: todayStr }).select().single();
+    if (error) { msg("เพิ่มแถวไม่สำเร็จ: " + error.message, "err"); alert("เพิ่มแถวไม่สำเร็จ: " + error.message); return; }
     rows.push(data);
     $("find").value = ""; $("onlyOpen").checked = false;
     render();
-    rowsEl.querySelector(`tr[data-id="${data.id}"] [data-f="mission"]`)?.focus();
-    msg("เพิ่มแถวแล้ว — กรอกได้เลย", "ok");
+    reveal(data.id, "mission");
+    msg("เพิ่มแถวแล้ว — กรอกได้เลย (แถวเรียงตามวันที่ · เปลี่ยนวันที่แล้วแถวจะย้ายไปตามวัน)", "ok");
   });
 
   // ---------- ตัวกรอง ----------
-  $("month").value = thisMonth;
-  $("month").addEventListener("change", render);
-  $("thisMonth").addEventListener("click", () => { $("month").value = thisMonth; $("showAll").checked = false; render(); });
-  $("showAll").addEventListener("change", render);
+  // แสดงทุกรายการต่อกัน ไม่แบ่งเดือน (ผู้ใช้ขอ 29 พ.ย. 69) · เปิดหน้า / กด "ไปวันนี้" → เลื่อนไปรายการแรกที่ ≥ วันนี้
+  function toToday() {
+    const list = visible(), r = list.find((x) => x.req_date && x.req_date >= todayStr) || list.filter((x) => x.req_date).pop();
+    if (r) reveal(r.id);
+  }
+  $("toToday").addEventListener("click", toToday);
   $("onlyOpen").addEventListener("change", render);
   $("find").addEventListener("input", render);
   load();
