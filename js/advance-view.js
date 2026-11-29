@@ -34,6 +34,13 @@ export const ADVANCE_CSS = `
   .adv-tool-mark .adv-rb.on:hover{background:rgba(255,226,0,.5)}
   .adv-tool-erase .adv-rb.on:hover{box-shadow:inset 0 0 0 2px var(--crit);background:rgba(255,226,0,.22)}
   .adv-pno{position:absolute;right:8px;bottom:4px;font-size:11px;color:#999;font-family:"IBM Plex Mono",monospace}
+  dialog.adv-dlg{width:min(480px,calc(100vw - 32px));border:1px solid var(--line);border-radius:12px;padding:16px;background:var(--surface);color:var(--ink);box-shadow:var(--shadow)}
+  dialog.adv-dlg::backdrop{background:rgba(0,0,0,.35)}
+  .adv-dlg h3{margin:0 0 10px;font-size:16px}
+  .adv-dlg .fname{display:flex;gap:6px;align-items:center;margin:4px 0 12px}
+  .adv-dlg .fname input{flex:1;min-width:0}
+  .adv-dlg .fname .ext{color:var(--muted);font-family:"IBM Plex Mono",monospace;font-size:12.5px}
+  .adv-dlg .ft{display:flex;gap:8px;justify-content:flex-end}
   .adv-msg{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:24px;text-align:center;color:var(--muted)}
 `;
 
@@ -195,7 +202,30 @@ export function mountAdvance(root, { planner = false } = {}) {
 
   // ---------- ดาวน์โหลด PDF แบบไฮไลต์ (ภาพแต่ละหน้า + แถบเหลือง ขนาดหน้าเท่าต้นฉบับ) ----------
   const expBtn = root.querySelector("[data-export]");
-  expBtn.addEventListener("click", async () => {
+  const defPdfName = () => String(curRec?.file_name || "ภารกิจล่วงหน้า.pdf").replace(/\.pdf$/i, "") + " (ไฮไลต์)";
+  const safeName = (v) => String(v ?? "").replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().replace(/(\.pdf)+$/i, "").trim().slice(0, 150);
+  const dlg = document.createElement("dialog");
+  dlg.className = "adv-dlg";
+  dlg.innerHTML = `<h3>⬇️ ดาวน์โหลด PDF แบบไฮไลต์</h3>
+    <label for="advName" style="font-size:12.5px;color:var(--muted)">ชื่อไฟล์</label>
+    <div class="fname"><input id="advName" autocomplete="off" spellcheck="false"><span class="ext">.pdf</span>
+      <button type="button" class="btn sm ghost" data-reset title="กลับเป็นชื่อตั้งต้น">↺</button></div>
+    <div class="ft"><button type="button" class="btn sm ghost" data-cancel>ยกเลิก</button><button type="button" class="btn sm primary" data-go>ดาวน์โหลด</button></div>`;
+  document.body.append(dlg);
+  const nameIn = dlg.querySelector("#advName");
+  expBtn.addEventListener("click", () => {
+    if (!pages.length || expBtn.disabled) return;
+    nameIn.value = defPdfName();
+    dlg.showModal(); nameIn.focus(); nameIn.select();
+  });
+  dlg.querySelector("[data-reset]").onclick = () => { nameIn.value = defPdfName(); nameIn.focus(); };
+  dlg.querySelector("[data-cancel]").onclick = () => dlg.close();
+  dlg.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
+  const go = () => { const n = (safeName(nameIn.value) || safeName(defPdfName())) + ".pdf"; dlg.close(); exportPdf(n); };
+  dlg.querySelector("[data-go]").onclick = go;
+  nameIn.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } });
+
+  async function exportPdf(name) {
     if (!pages.length || expBtn.disabled) return;
     const label = expBtn.textContent;
     expBtn.disabled = true;
@@ -221,7 +251,6 @@ export function mountAdvance(root, { planner = false } = {}) {
         const jpg = await new Promise((res) => cv.toBlob(res, "image/jpeg", 0.88));
         out.push({ w: base.width, h: base.height, pw: cv.width, ph: cv.height, data: new Uint8Array(await jpg.arrayBuffer()) });
       }
-      const name = String(curRec?.file_name || "ภารกิจล่วงหน้า.pdf").replace(/\.pdf$/i, "") + " (ไฮไลต์).pdf";
       const url = URL.createObjectURL(imagesToPdf(out));
       const a = Object.assign(document.createElement("a"), { href: url, download: name });
       document.body.appendChild(a); a.click(); a.remove();
@@ -229,7 +258,7 @@ export function mountAdvance(root, { planner = false } = {}) {
     } catch (e) {
       alert("สร้างไฟล์ไม่สำเร็จ: " + (e.message || e));
     } finally { expBtn.disabled = false; expBtn.textContent = label; }
-  });
+  }
 
   return { load };
 }
