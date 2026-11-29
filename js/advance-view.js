@@ -33,7 +33,16 @@ export const ADVANCE_CSS = `
   .adv-tool-mark .adv-rb:hover{box-shadow:inset 0 0 0 2px #e0a800;background:rgba(255,226,0,.28)}
   .adv-tool-mark .adv-rb.on:hover{background:rgba(255,226,0,.5)}
   .adv-tool-erase .adv-rb.on:hover{box-shadow:inset 0 0 0 2px var(--crit);background:rgba(255,226,0,.22)}
-  .adv-pno{position:absolute;right:8px;bottom:4px;font-size:11px;color:#999;font-family:"IBM Plex Mono",monospace}
+  /* ชั้นข้อความ (pdf.js TextLayer) — โปร่งใส ทับภาพ ให้ลากเลือก/คัดลอกได้ · โหมดไฮไลต์/ยางลบ ให้คลิกทะลุไปที่แถบ */
+  .adv-pv .textLayer{position:absolute;inset:0;overflow:clip;line-height:1;text-align:initial;text-size-adjust:none;-webkit-text-size-adjust:none;forced-color-adjust:none;transform-origin:0 0;z-index:2;user-select:text;-webkit-user-select:text}
+  .adv-pv .textLayer :is(span,br){color:transparent;position:absolute;white-space:pre;cursor:text;transform-origin:0 0}
+  .adv-pv .textLayer span.markedContent{top:0;height:0}
+  .adv-pv .textLayer ::selection{background:rgba(0,90,255,.3)}
+  .adv-pv .textLayer br::selection{background:transparent}
+  .adv-pv .textLayer .endOfContent{display:block;position:absolute;inset:100% 0 0;z-index:0;cursor:default;user-select:none}
+  .adv-pv .textLayer.selecting .endOfContent{top:0}
+  .adv-tool-mark .textLayer, .adv-tool-erase .textLayer{pointer-events:none;user-select:none;-webkit-user-select:none}
+  .adv-pno{position:absolute;z-index:3;right:8px;bottom:4px;font-size:11px;color:#999;font-family:"IBM Plex Mono",monospace}
   dialog.adv-dlg{width:min(480px,calc(100vw - 32px));border:1px solid var(--line);border-radius:12px;padding:16px;background:var(--surface);color:var(--ink);box-shadow:var(--shadow)}
   dialog.adv-dlg::backdrop{background:rgba(0,0,0,.35)}
   .adv-dlg h3{margin:0 0 10px;font-size:16px}
@@ -61,6 +70,7 @@ export function mountAdvance(root, { planner = false } = {}) {
         <span data-count></span>
       </div>
       <span class="adv-sp"></span>
+      <button class="btn sm" data-copy title="คัดลอกข้อความบรรทัดที่ไฮไลต์ (พร้อมหัววันที่) — วางใน LINE / Excel ได้ · หรือลากเลือกข้อความบนไฟล์แล้วคัดลอกเอง">📋 คัดลอกที่ไฮไลต์</button>
       <button class="btn sm" data-export title="ดาวน์โหลดไฟล์ PDF ที่มีแถบสีเหลืองตามที่เห็นบนจอ">⬇️ PDF แบบไฮไลต์</button>
       <div class="adv-zoom"><button data-z="-1" title="ย่อ">−</button><span data-zl>100%</span><button data-z="1" title="ขยาย">+</button></div>
     </div>
@@ -123,6 +133,7 @@ export function mountAdvance(root, { planner = false } = {}) {
       const vp = p.page.getViewport({ scale: W / base.width });
       const box = document.createElement("div");
       box.className = "adv-pv"; box.style.width = vp.width + "px"; box.style.height = vp.height + "px";
+      box.style.setProperty("--scale-factor", vp.scale);
       const cv = document.createElement("canvas");
       cv.width = Math.floor(vp.width * dpr); cv.height = Math.floor(vp.height * dpr);
       const lay = document.createElement("div"); lay.className = "lay";
@@ -135,10 +146,12 @@ export function mountAdvance(root, { planner = false } = {}) {
         paint(d, r);
         lay.append(d);
       });
-      box.append(cv, lay);
+      const tl = document.createElement("div"); tl.className = "textLayer";
+      box.append(cv, lay, tl);
       box.insertAdjacentHTML("beforeend", `<span class="adv-pno">${i + 1}/${pages.length}</span>`);
       frag.push(box);
       p.page.render({ canvasContext: cv.getContext("2d"), viewport: vp, transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : null });
+      new pdfjsLib.TextLayer({ textContentSource: p.page.streamTextContent(), container: tl, viewport: vp }).render().catch(() => {});
     }
     if (my !== seq) return;
     pagesEl.replaceChildren(...frag);
@@ -198,6 +211,43 @@ export function mountAdvance(root, { planner = false } = {}) {
       paint(d, r); count();
       alert("บันทึกไม่สำเร็จ: " + error.message);
     }
+  });
+
+  // ---------- คัดลอกบรรทัดที่ไฮไลต์ (หัววันที่ + ช่องคั่นด้วย tab → วางใน Excel แยกช่อง / LINE อ่านได้) ----------
+  const copyBtn = root.querySelector("[data-copy]");
+  const clean = (s) => String(s ?? "").replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").replace(/[  ]{2,}/g, " ");
+  // ลากเลือกบนไฟล์แล้วคัดลอก: ตัดอักขระควบคุมที่ฟอนต์บางไฟล์ใส่มา
+  pagesEl.addEventListener("copy", (e) => {
+    const t = getSelection()?.toString();
+    if (!t || !e.clipboardData) return;
+    e.clipboardData.setData("text/plain", clean(t));
+    e.preventDefault();
+  });
+  function litText() {
+    const out = [];
+    let date = "", shown = "";
+    pages.forEach((p) => p.rows.forEach((r) => {
+      if (r.isDate) { date = r.text; return; }
+      if (!lit(r)) return;
+      if (date && date !== shown) { if (out.length) out.push(""); out.push(clean(date)); shown = date; }
+      out.push(r.cells.map((c) => clean(c).replace(/\t/g, " ")).join("\t").replace(/\t+$/, ""));
+    }));
+    return out.join("\n");
+  }
+  async function copyText(t) {
+    try { await navigator.clipboard.writeText(t); return true; } catch { /* ด้านล่าง */ }
+    const ta = Object.assign(document.createElement("textarea"), { value: t, readOnly: true });
+    ta.style.cssText = "position:fixed;top:0;left:0;opacity:0";
+    document.body.append(ta); ta.select();
+    let ok = false; try { ok = document.execCommand("copy"); } catch {}
+    ta.remove(); return ok;
+  }
+  copyBtn.addEventListener("click", async () => {
+    const t = litText();
+    if (!t) { alert("ยังไม่มีบรรทัดที่ไฮไลต์"); return; }
+    const label = copyBtn.textContent;
+    copyBtn.textContent = (await copyText(t)) ? "✓ คัดลอกแล้ว" : "คัดลอกไม่สำเร็จ";
+    setTimeout(() => { copyBtn.textContent = label; }, 1800);
   });
 
   // ---------- ดาวน์โหลด PDF แบบไฮไลต์ (ภาพแต่ละหน้า + แถบเหลือง ขนาดหน้าเท่าต้นฉบับ) ----------
