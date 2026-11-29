@@ -94,7 +94,8 @@
       <div><div class="meta">ไฟล์ภารกิจล่วงหน้า (ล่าสุด)</div>
         <div class="fn" id="fbName">กำลังโหลด…</div><div class="meta" id="fbMeta"></div></div>
       <div class="acts">
-        <button class="btn sm primary" id="fbDown" hidden>⬇️ ดาวน์โหลด</button>
+        <a class="btn sm primary" id="fbView" href="advance.html" hidden>👁 เปิดดู + ไฮไลต์</a>
+        <button class="btn sm" id="fbDown" hidden>⬇️ ดาวน์โหลด</button>
       </div>
       <!-- อัปโหลด (ผู้วางแผน): ลาก PDF มาวาง หรือกดเลือกไฟล์ — แบบเดียวกับนำเข้าใบสถานภาพ -->
       <label class="drop" id="fbDrop" hidden>
@@ -234,6 +235,7 @@
           `${file.uploader ? " · โดย " + file.uploader : ""}${kb ? " · " + kb : ""}`;
       }
       document.getElementById("fbDown").hidden = !file;
+      document.getElementById("fbView").hidden = !file || !/\.pdf$/i.test(file.file_name || "");
       document.getElementById("fbDrop").hidden = !planner || !!error;
     }
     document.getElementById("fbDown").addEventListener("click", async (e) => {

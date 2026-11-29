@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<!-- CSP: อนุญาตเฉพาะโดเมนที่ใช้จริง · เพิ่มโดเมนใหม่ (CDN/API) ต้องแก้ทุกหน้า -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://iljapjszrjuzjjbtxctu.supabase.co; media-src 'self' blob: https://iljapjszrjuzjjbtxctu.supabase.co; connect-src 'self' data: https://iljapjszrjuzjjbtxctu.supabase.co wss://iljapjszrjuzjjbtxctu.supabase.co; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'">
+<meta name="referrer" content="same-origin">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flight Operation · ภารกิจล่วงหน้า</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bai+Jamjuree:wght@600;700&family=IBM+Plex+Sans+Thai:wght@400;500;600&family=IBM+Plex+Mono&display=swap">
+<link rel="stylesheet" href="css/style.css">
+<style>
+  main .wrap{max-width:1500px}
+  .ahead{display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap;margin:18px 0 10px}
+  .ahead h1{font-family:"Bai Jamjuree",sans-serif;font-size:21px;margin:0}
+  .ahead .fn{font-weight:600;font-size:14px;word-break:break-all}
+  .ahead .meta{font-size:12.5px;color:var(--muted)}
+  .ahead .acts{margin-inline-start:auto;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .bar{position:sticky;top:0;z-index:15;display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 10px;margin:0 0 12px;
+       background:color-mix(in srgb,var(--surface) 92%,transparent);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow)}
+  .seg{display:inline-flex;border:1px solid var(--line-strong);border-radius:10px;overflow:hidden}
+  .seg button{font:inherit;font-size:13.5px;padding:7px 12px;border:0;background:var(--surface);color:var(--ink);cursor:pointer}
+  .seg button + button{border-inline-start:1px solid var(--line-strong)}
+  .seg button[aria-pressed="true"]{background:var(--primary);color:#fff}
+  .legend{font-size:12.5px;color:var(--muted);display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+  .legend i{display:inline-block;width:22px;height:12px;border-radius:3px;vertical-align:-1px;margin-inline-end:5px}
+  .sp{flex:1}
+  .zoomc{display:inline-flex;align-items:center;gap:4px;font-size:12.5px;color:var(--muted)}
+  .zoomc button{width:30px;height:30px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface);color:var(--ink);cursor:pointer;font-size:16px;line-height:1}
+  .zoomc span{min-width:44px;text-align:center;font-family:"IBM Plex Mono",monospace}
+
+  .pages{overflow-x:auto;padding-bottom:30px}
+  .pv{position:relative;margin:0 auto 14px;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.15),0 8px 24px -12px rgba(0,0,0,.35)}
+  .pv canvas{display:block;width:100%;height:100%}
+  .pv .lay{position:absolute;inset:0}
+  .rb{position:absolute;border-radius:1px}
+  .rb.on{background:rgba(255,226,0,.5);mix-blend-mode:multiply}
+  .rb.on.man{background:rgba(255,200,0,.55)}
+  body.tool-mark .rb, body.tool-erase .rb{cursor:pointer}
+  body.tool-mark .rb:hover{box-shadow:inset 0 0 0 2px #e0a800;background:rgba(255,226,0,.28)}
+  body.tool-mark .rb.on:hover{background:rgba(255,226,0,.5)}
+  body.tool-erase .rb.on:hover{box-shadow:inset 0 0 0 2px var(--crit);background:rgba(255,226,0,.22)}
+  .pno{position:absolute;right:8px;bottom:4px;font-size:11px;color:#999;font-family:"IBM Plex Mono",monospace}
+  .msg{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:24px;text-align:center;color:var(--muted)}
+  .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--surface);padding:8px 14px;border-radius:8px;font-size:13px;
+    opacity:0;transition:opacity .2s;pointer-events:none;z-index:60}
+  .toast.show{opacity:1}
+</style>
+</head>
+<body>
+<main>
+  <div class="wrap">
+    <div class="ahead">
+      <div>
+        <h1>ภารกิจล่วงหน้า</h1>
+        <div class="fn" id="fn">กำลังโหลด…</div>
+        <div class="meta" id="meta"></div>
+      </div>
+      <div class="acts">
+        <a class="btn sm ghost" href="dashboard.html">← กลับหน้าภารกิจ</a>
+        <button class="btn sm primary" id="dl" hidden>⬇️ ดาวน์โหลด</button>
+      </div>
+    </div>
+
+    <div class="bar" id="bar" hidden>
+      <div class="seg" id="tools" hidden role="group" aria-label="เครื่องมือ">
+        <button data-tool="" aria-pressed="true" title="เลื่อนดูอย่างเดียว">👆 ดู</button>
+        <button data-tool="mark" aria-pressed="false" title="กดที่แถวเพื่อไฮไลต์สีเหลือง">🖍 ไฮไลต์</button>
+        <button data-tool="erase" aria-pressed="false" title="กดที่แถวสีเหลืองเพื่อลบไฮไลต์">🧽 ยางลบ</button>
+      </div>
+      <div class="legend">
+        <span><i style="background:rgba(255,226,0,.6)"></i>อัตโนมัติ: ฝูง ๖๐๓ / บ.ล.๑๖ (ช่อง 2, 3, 6)</span>
+        <span><i style="background:rgba(255,200,0,.7)"></i>ไฮไลต์เอง</span>
+        <span id="count"></span>
+      </div>
+      <span class="sp"></span>
+      <div class="zoomc"><button id="zOut" title="ย่อ">−</button><span id="zLbl">100%</span><button id="zIn" title="ขยาย">+</button></div>
+    </div>
+
+    <div class="pages" id="pages"></div>
+  </div>
+</main>
+<div class="toast" id="toast"></div>
+
+<script type="module">
+  import { requireAuth, canPlan } from "./js/auth.js";
+  import { renderTopbar } from "./js/ui.js";
+  import { supabase } from "./js/supabase.js";
+  import { getSharedFile, downloadSharedFile } from "./js/duty.js";
+  import { analyzePage, isAutoRow, rowSig } from "./js/advance-grid.js";
+  import * as pdfjsLib from "./vendor/pdfjs-4.10.38/pdf.min.mjs";
+  pdfjsLib.GlobalWorkerOptions.workerSrc = new URL("vendor/pdfjs-4.10.38/pdf.worker.min.mjs", location.href).href;
+
+  const $ = (id) => document.getElementById(id);
+  const toast = (t) => { const el = $("toast"); el.textContent = t; el.classList.add("show"); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove("show"), 1600); };
+  const store = { get(k){ try { return localStorage.getItem("adv:" + k); } catch { return null; } }, set(k, v){ try { localStorage.setItem("adv:" + k, v); } catch {} } };
+
+  const profile = await requireAuth();
+  if (profile) {
+    renderTopbar(profile);
+    const planner = canPlan(profile);
+    const pagesEl = $("pages");
+    const msg = (t) => { pagesEl.innerHTML = `<div class="msg">${t}</div>`; };
+
+    // ---------- ไฟล์ล่าสุด ----------
+    const { file, error } = await getSharedFile("advance_missions");
+    if (error || !file) {
+      $("fn").textContent = error ? "— ยังใช้งานไม่ได้ —" : "— ยังไม่มีไฟล์ —";
+      msg(error ? error.message : "ยังไม่มีไฟล์ภารกิจล่วงหน้า · อัปโหลดได้ที่หน้าภารกิจ (ล่างสุด)");
+    } else {
+      $("fn").textContent = file.file_name;
+      const t = new Date(file.uploaded_at);
+      $("meta").textContent = `อัปเดต ${t.toLocaleString("th-TH", { dateStyle: "medium", timeStyle: "short" })}${file.uploader ? " · โดย " + file.uploader : ""}`;
+      $("dl").hidden = false;
+      $("dl").onclick = async () => { const e = await downloadSharedFile(file); if (e) alert("ดาวน์โหลดไม่สำเร็จ: " + e.message); };
+      await view(file);
+    }
+
+    async function view(rec) {
+      msg("กำลังเปิดไฟล์…");
+      const { data: blob, error: dErr } = await supabase.storage.from("mission-files").download(rec.path);
+      if (dErr || !blob) { msg("เปิดไฟล์ไม่สำเร็จ: " + (dErr?.message || "ไม่พบไฟล์")); return; }
+      let pdf;
+      try { pdf = await pdfjsLib.getDocument({ data: await blob.arrayBuffer(), isEvalSupported: false }).promise; }
+      catch (e) { msg("ไฟล์นี้ไม่ใช่ PDF ที่อ่านได้: " + e.message); return; }
+
+      // วิเคราะห์ตารางทุกหน้า + โหลดการแก้เอง
+      const pages = [];
+      let date = "";
+      for (let n = 1; n <= pdf.numPages; n++) {
+        const page = await pdf.getPage(n);
+        const g = await analyzePage(page, pdfjsLib.OPS).catch(() => ({ cols: [], rows: [] }));
+        for (const r of g.rows) {
+          if (r.isDate) { date = r.text; continue; }
+          r.sig = rowSig(date, r.cells);
+          r.auto = isAutoRow(r.cells);
+        }
+        pages.push({ page, ...g });
+      }
+      const marks = new Map();
+      const { data: mk, error: mErr } = await supabase.from("advance_marks").select("sig, marked");
+      if (!mErr) (mk || []).forEach((m) => marks.set(m.sig, m.marked));
+      const marksReady = !mErr;
+      const lit = (r) => (marks.has(r.sig) ? marks.get(r.sig) : r.auto);
+
+      $("bar").hidden = false;
+      const stick = () => { $("bar").style.top = ((document.querySelector(".topbar")?.offsetHeight || 0) + 6) + "px"; };   // ใต้แถบเมนู (สูง 1–2 บรรทัด)
+      stick(); addEventListener("resize", stick);
+      if (planner && marksReady) $("tools").hidden = false;
+      if (pages.every((p) => !p.rows.length)) toast("ไม่พบตารางในไฟล์นี้ — แสดงไฟล์อย่างเดียว");
+      else if (!marksReady) toast("ยังไม่ได้ติดตั้งส่วนไฮไลต์เอง (migration_67) — แสดงเฉพาะไฮไลต์อัตโนมัติ");
+
+      // ---------- วาดหน้า (ยาวต่อกันบนลงล่าง) ----------
+      let zoom = +store.get("zoom") || 1, seq = 0;
+      $("zLbl").textContent = Math.round(zoom * 100) + "%";
+      async function draw() {
+        const my = ++seq;
+        const W = Math.min(pagesEl.clientWidth, 1500) * zoom;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+        const frag = [];
+        for (const [i, p] of pages.entries()) {
+          const base = p.page.getViewport({ scale: 1 });
+          const vp = p.page.getViewport({ scale: W / base.width });
+          const box = document.createElement("div");
+          box.className = "pv"; box.style.width = vp.width + "px"; box.style.height = vp.height + "px";
+          const cv = document.createElement("canvas");
+          cv.width = Math.floor(vp.width * dpr); cv.height = Math.floor(vp.height * dpr);
+          const lay = document.createElement("div"); lay.className = "lay";
+          p.rows.forEach((r, k) => {
+            if (r.isDate) return;
+            const [x1, y1, x2, y2] = vp.convertToViewportRectangle([p.cols[0], r.bottom, p.cols[p.cols.length - 1], r.top]);
+            const d = document.createElement("div");
+            d.className = "rb"; d.dataset.p = i; d.dataset.k = k;
+            Object.assign(d.style, { left: Math.min(x1, x2) + "px", top: Math.min(y1, y2) + "px", width: Math.abs(x2 - x1) + "px", height: Math.abs(y2 - y1) + "px" });
+            paint(d, r);
+            lay.append(d);
+          });
+          box.append(cv, lay);
+          box.insertAdjacentHTML("beforeend", `<span class="pno">${i + 1}/${pages.length}</span>`);
+          frag.push(box);
+          p.page.render({ canvasContext: cv.getContext("2d"), viewport: vp, transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : null });
+        }
+        if (my !== seq) return;
+        pagesEl.replaceChildren(...frag);
+        count();
+      }
+      function paint(d, r) {
+        const on = lit(r);
+        d.classList.toggle("on", on);
+        d.classList.toggle("man", on && marks.get(r.sig) === true);
+        d.title = on ? (marks.get(r.sig) === true ? "ไฮไลต์เอง" : "ไฮไลต์อัตโนมัติ") : "";
+      }
+      function count() {
+        let a = 0, m = 0, e = 0;
+        pages.forEach((p) => p.rows.forEach((r) => {
+          if (r.isDate) return;
+          if (marks.get(r.sig) === true) m++; else if (r.auto && marks.get(r.sig) === false) e++; else if (r.auto) a++;
+        }));
+        $("count").textContent = `· ไฮไลต์ ${a + m} แถว${m ? ` (เพิ่มเอง ${m})` : ""}${e ? ` · ลบออก ${e}` : ""}`;
+      }
+      await draw();
+      let rt; new ResizeObserver(() => { clearTimeout(rt); rt = setTimeout(draw, 200); }).observe(pagesEl);
+      const setZoom = (z) => { zoom = Math.min(3, Math.max(.5, Math.round(z * 4) / 4)); store.set("zoom", zoom); $("zLbl").textContent = Math.round(zoom * 100) + "%"; draw(); };
+      $("zIn").onclick = () => setZoom(zoom + .25); $("zOut").onclick = () => setZoom(zoom - .25);
+
+      // ---------- เครื่องมือ (ผู้วางแผน): ไฮไลต์ / ยางลบ ----------
+      let tool = "";
+      $("tools").addEventListener("click", (e) => {
+        const b = e.target.closest("[data-tool]"); if (!b) return;
+        tool = b.dataset.tool;
+        $("tools").querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+        document.body.classList.toggle("tool-mark", tool === "mark");
+        document.body.classList.toggle("tool-erase", tool === "erase");
+      });
+      pagesEl.addEventListener("click", async (e) => {
+        if (!tool || !planner || !marksReady) return;
+        const d = e.target.closest(".rb"); if (!d) return;
+        const r = pages[+d.dataset.p].rows[+d.dataset.k];
+        const on = lit(r);
+        if ((tool === "mark" && on) || (tool === "erase" && !on)) return;
+        const want = tool === "mark";
+        const prev = marks.has(r.sig) ? marks.get(r.sig) : undefined;
+        // กลับไปตรงกับกฎอัตโนมัติ = ลบรายการแก้เอง · ไม่งั้นบันทึกค่าที่ต้องการ
+        const back = want === r.auto;
+        if (back) marks.delete(r.sig); else marks.set(r.sig, want);
+        paint(d, r); count();
+        const { error: wErr } = back
+          ? await supabase.from("advance_marks").delete().eq("sig", r.sig)
+          : await supabase.from("advance_marks").upsert({ sig: r.sig, marked: want, updated_at: new Date().toISOString() }, { onConflict: "sig" });
+        if (wErr) {
+          if (prev === undefined) marks.delete(r.sig); else marks.set(r.sig, prev);
+          paint(d, r); count();
+          alert("บันทึกไม่สำเร็จ: " + wErr.message);
+        }
+      });
+    }
+  }
+</script>
+</body>
+</html>
