@@ -94,6 +94,9 @@
   .xdlg .days label{display:flex;gap:6px;align-items:center;font-size:13px;padding:3px 0}
   .xdlg .days label.we{color:var(--muted)}
   .xdlg .mode{display:flex;gap:14px;font-size:13px;margin:4px 0 8px}
+  .xdlg .fname{display:flex;gap:6px;align-items:center;margin:4px 0 10px;font-size:13px}
+  .xdlg .fname input{flex:1;min-width:0}
+  .xdlg .fname .ext{color:var(--muted);font-family:"IBM Plex Mono",monospace;font-size:12.5px}
   .xdlg label{margin:0;font-weight:500}
   .xdlg input[type=checkbox], .xdlg input[type=radio]{width:auto;margin:0;flex:none}
   /* 👁 Show Draft: ใบจัดบินเต็มจอ (ไว้แคปหน้าจอ) */
@@ -223,7 +226,7 @@
   import { sheetHTML, orderMissions, hasCustomOrder, wireReorder, resetOrder, wireSheetDelete } from "./js/mission-sheet.js";
   import { loadAircraft, loadDefects, loadChecks, boardAsOf, boardAhead } from "./js/status.js";
   import { supabase } from "./js/supabase.js";
-  import { exportBoardXlsx, renderBoardHtml, fitShrinkCells, BOARD_HTML_CSS, boardToPngBlob } from "./js/board-excel.js";
+  import { exportBoardXlsx, defaultBoardFileName, renderBoardHtml, fitShrinkCells, BOARD_HTML_CSS, boardToPngBlob } from "./js/board-excel.js";
   import { wireSheetEdit, wireCrewDrag } from "./js/sheet-edit.js";
   import { openDailySheet } from "./js/daily-sheet.js";
   import { openDailyReport } from "./js/daily-report.js";
@@ -622,6 +625,9 @@
             <button type="button" class="btn sm ghost" id="xAll">เลือกทั้งหมด</button><button type="button" class="btn sm ghost" id="xNone">ไม่เลือก</button></div>
           <p class="note">1 วัน = 1 ชีต ในไฟล์เดียว · ติ๊กออกวันที่ไม่ต้องการ · สูงสุด ${MAX_DAYS} วัน</p>
           <div class="days" id="xDays"></div>
+          <label for="xName" style="font-size:12.5px;color:var(--muted)">ชื่อไฟล์</label>
+          <div class="fname"><input id="xName" autocomplete="off" spellcheck="false"><span class="ext">.xlsx</span>
+            <button type="button" class="btn sm ghost" id="xNameReset" title="กลับเป็นชื่อตั้งต้น" hidden>↺</button></div>
           <div class="msg" id="xMsg"></div>
           <div class="ft"><button type="button" class="btn sm primary" id="xGo">ดาวน์โหลด</button></div>
         </div>`;
@@ -629,7 +635,14 @@
       const $ = (sel) => dlg.querySelector(sel);
       const xMsg = (t, ok) => { const m = $("#xMsg"); m.style.color = ok ? "var(--good)" : "var(--crit)"; m.textContent = t; };
       const mode = () => dlg.querySelector('input[name="xmode"]:checked').value;
-      const syncTitle = () => { $(".hd b").textContent = mode() === "draft" ? "📄 Export Draft" : "📊 Export Excel"; };
+      const syncTitle = () => { $(".hd b").textContent = mode() === "draft" ? "📄 Export Draft" : "📊 Export Excel"; syncName(); };
+      // ชื่อไฟล์: ตั้งต้นแบบเดิม (ตามวันที่ติ๊ก + Draft) · พิมพ์แก้แล้วไม่เปลี่ยนตาม จนกว่าจะกด ↺ หรือเปิดหน้าต่างใหม่
+      let nameEdited = false;
+      const defName = () => defaultBoardFileName([...dlg.querySelectorAll("#xDays input:checked")].map((c) => pDate(c.value)), mode() === "draft");
+      function syncName() {
+        if (!nameEdited) $("#xName").value = defName();
+        $("#xNameReset").hidden = !nameEdited;
+      }
       function renderDays() {
         const f = $("#xFrom").value, t = $("#xTo").value;
         const box = $("#xDays");
@@ -641,22 +654,29 @@
         xMsg(over ? `เลือกได้สูงสุด ${MAX_DAYS} วัน — แสดงถึง ${out[out.length - 1].getDate()} ${MON_S[out[out.length - 1].getMonth()]}` : "", false);
         box.innerHTML = out.map((d) => { const w = d.getDay();
           return `<label class="${w === 0 || w === 6 ? "we" : ""}"><input type="checkbox" value="${ymd(d)}" checked> ${DOW_S[w]} ${d.getDate()} ${MON_S[d.getMonth()]} ${String(d.getFullYear() + 543).slice(-2)}</label>`; }).join("");
+        syncName();
       }
       function openExport(m) {
         dlg.querySelector(`input[name="xmode"][value="${m}"]`).checked = true; syncTitle();
         $("#xFrom").value = $("#xTo").value = date;           // ค่าเริ่มต้น = วันที่ดูอยู่
+        nameEdited = false;
         xMsg(""); renderDays(); dlg.showModal();
       }
       document.getElementById("xlsxBtn").addEventListener("click", () => openExport("full"));
+      $("#xName").addEventListener("input", () => { nameEdited = $("#xName").value.trim() !== "" && $("#xName").value !== defName(); $("#xNameReset").hidden = !nameEdited; });
+      $("#xNameReset").addEventListener("click", () => { nameEdited = false; syncName(); });
       dlg.addEventListener("change", (e) => {
         if (e.target.name === "xmode") return syncTitle();
+        if (e.target.closest?.("#xDays")) return syncName();
         if (e.target.id === "xFrom") { if (!$("#xTo").value || $("#xTo").value < e.target.value) $("#xTo").value = e.target.value; renderDays(); }
         else if (e.target.id === "xTo") renderDays();
       });
       dlg.addEventListener("click", async (e) => {
         if (e.target === dlg || e.target.closest("[data-close]")) return dlg.close();
-        if (e.target.id === "xAll" || e.target.id === "xNone")
-          return dlg.querySelectorAll("#xDays input").forEach((c) => { c.checked = e.target.id === "xAll"; });
+        if (e.target.id === "xAll" || e.target.id === "xNone") {
+          dlg.querySelectorAll("#xDays input").forEach((c) => { c.checked = e.target.id === "xAll"; });
+          return syncName();
+        }
         if (e.target.id !== "xGo") return;
         const picked = [...dlg.querySelectorAll("#xDays input:checked")].map((c) => c.value);
         if (!picked.length) return xMsg("ยังไม่ได้เลือกวัน", false);
@@ -669,7 +689,7 @@
             days.push(lastData && ymd(lastData.day) === v ? lastData : await loadBoard(pDate(v), now));
           }
           xMsg("กำลังสร้างไฟล์…", true);
-          const { file, skipped } = await exportBoardXlsx({ days, stLabel, draft: mode() === "draft" });
+          const { file, skipped } = await exportBoardXlsx({ days, stLabel, draft: mode() === "draft", fileName: nameEdited ? $("#xName").value : "" });
           xMsg(`ดาวน์โหลดแล้ว: ${file}` + (skipped.length
             ? ` · ฟอร์มมีการ์ดได้ 6 ใบ — ภารกิจที่ไม่ได้ลง: ${skipped.map((x) => `${x.day.getDate()} ${MON_S[x.day.getMonth()]} (${x.n})`).join(", ")}` : ""), !skipped.length);
         } catch (err) {

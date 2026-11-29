@@ -284,9 +284,21 @@ function fillBoard(ws, { day, missions, aircraft, defMap, chkMap, noteToday, not
  * สร้างไฟล์ Excel กระดาน 1 วัน = 1 ชีต (หลายวันในไฟล์เดียว) แล้วดาวน์โหลด
  * @param days   [{ day: Date, missions, aircraft, defMap, chkMap, noteToday, noteNext }, ...] เรียงตามวัน
  * @param draft  true = ไม่มีชื่อลูกเรือ / callsign
+ * @param fileName  ชื่อไฟล์ที่ผู้ใช้ตั้ง (ว่าง = ชื่อตั้งต้น)
  * @returns {Promise<{file: string, skipped: {day: Date, n: number}[]}>}  skipped = วันที่มีภารกิจเกิน 6 การ์ด
  */
-export async function exportBoardXlsx({ days, stLabel, draft = false }) {
+// ชื่อไฟล์ตั้งต้น (ไม่มี .xlsx) — dayList = Date[] เรียงตามวัน
+export function defaultBoardFileName(dayList, draft = false) {
+  if (!dayList?.length) return "";
+  const a0 = dayList[0], a1 = dayList[dayList.length - 1];
+  const span = dayList.length > 1 ? `${shortTH(a0)} - ${shortTH(a1)}` : shortTH(a0);
+  return `${draft ? "DRAFT " : ""}จัดบิน ฝูง.603 ${span}`;
+}
+// ชื่อที่ผู้ใช้พิมพ์ → ชื่อไฟล์ที่ใช้ได้ทุกระบบ (ตัดอักขระต้องห้าม · ลงท้าย .xlsx เสมอ)
+const safeFileName = (s) => String(s ?? "").replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim()
+  .replace(/(\.xlsx)+$/i, "").trim().slice(0, 150);
+
+export async function exportBoardXlsx({ days, stLabel, draft = false, fileName = "" }) {
   if (!days?.length) throw new Error("ยังไม่ได้เลือกวัน");
   const ExcelJS = await loadExcelJS();
   const res = await fetch(TEMPLATE_URL, { cache: "no-cache" });
@@ -327,9 +339,7 @@ export async function exportBoardXlsx({ days, stLabel, draft = false }) {
 
   wb.creator = wb.lastModifiedBy = "Flight Operation";
   const buf = await wb.xlsx.writeBuffer();
-  const a0 = days[0].day, a1 = days[days.length - 1].day;
-  const span = days.length > 1 ? `${shortTH(a0)} - ${shortTH(a1)}` : shortTH(a0);
-  const file = `${draft ? "DRAFT " : ""}จัดบิน ฝูง.603 ${span}.xlsx`;
+  const file = (safeFileName(fileName) || defaultBoardFileName(days.map((d) => d.day), draft)) + ".xlsx";
   const url = URL.createObjectURL(new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
   const a = Object.assign(document.createElement("a"), { href: url, download: file });
   document.body.appendChild(a); a.click(); a.remove();
