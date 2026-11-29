@@ -36,6 +36,12 @@
   .legend i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-inline-end:6px;vertical-align:-1px}
   @media(max-width:620px){ .day{min-height:62px;padding:6px} .day .cnt{padding:2px 7px;font-size:11px} }
 
+  /* ---- แท็บย่อย: ภารกิจ / ภารกิจล่วงหน้า ---- */
+  .tabs{display:flex;gap:4px;border-bottom:2px solid var(--line);margin:4px 0 16px}
+  .tabs button{border:0;background:transparent;padding:9px 14px;font:inherit;font-weight:600;color:var(--muted);cursor:pointer;
+               border-bottom:2px solid transparent;margin-bottom:-2px;border-radius:8px 8px 0 0}
+  .tabs button:hover{color:var(--ink);background:var(--surface-2)}
+  .tabs button.on{color:var(--primary);border-bottom-color:var(--primary)}
   /* ---- ไฟล์ภารกิจล่วงหน้า ---- */
   .filebox{display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:var(--surface);border:1px solid var(--line);
            border-radius:12px;padding:12px 16px;margin-bottom:16px;box-shadow:var(--shadow)}
@@ -55,8 +61,15 @@
   <div class="wrap">
     <div class="page-head">
       <h1>ภารกิจ</h1>
-      <div class="sub">กดที่วันเพื่อดูสรุปภารกิจของวันนั้น · ไฟล์ภารกิจล่วงหน้าอยู่ล่างสุดของหน้า</div>
+      <div class="sub" id="pageSub">กดที่วันเพื่อดูสรุปภารกิจของวันนั้น</div>
     </div>
+
+    <div class="tabs" role="tablist">
+      <button type="button" role="tab" data-tab="missions" class="on">ภารกิจ</button>
+      <button type="button" role="tab" data-tab="advance">ภารกิจล่วงหน้า</button>
+    </div>
+
+    <section id="tab-missions">
 
     <div class="cal-head">
       <button class="btn sm" id="prev">←</button>
@@ -88,13 +101,15 @@
       <div id="orMsg" style="font-size:12.5px;margin-top:8px;min-height:16px"></div>
     </details>
 
+    </section>
+
+    <section id="tab-advance" hidden>
     <!-- ไฟล์ภารกิจล่วงหน้า (เก็บไว้ไฟล์เดียว · อัปใหม่ = แทนที่ของเดิม) -->
-    <div class="filebox" id="fileBox" style="margin-top:22px;margin-bottom:0">
+    <div class="filebox" id="fileBox" style="margin-bottom:14px">
       <span class="ic">📁</span>
       <div><div class="meta">ไฟล์ภารกิจล่วงหน้า (ล่าสุด)</div>
         <div class="fn" id="fbName">กำลังโหลด…</div><div class="meta" id="fbMeta"></div></div>
       <div class="acts">
-        <a class="btn sm primary" id="fbView" href="advance.html" hidden>👁 เปิดดู + ไฮไลต์</a>
         <button class="btn sm" id="fbDown" hidden>⬇️ ดาวน์โหลด</button>
       </div>
       <!-- อัปโหลด (ผู้วางแผน): ลาก PDF มาวาง หรือกดเลือกไฟล์ — แบบเดียวกับนำเข้าใบสถานภาพ -->
@@ -103,7 +118,8 @@
         <b>📄 ลากไฟล์ PDF มาวางที่นี่</b> หรือกดเพื่อเลือกไฟล์ · อัปใหม่ = แทนที่ไฟล์เดิม
       </label>
     </div>
-
+      <div id="advView"></div>
+    </section>
   </div>
 </main>
 
@@ -112,6 +128,7 @@
   import { renderTopbar } from "./js/ui.js";
   import { loadMonthCounts, loadMonthUnreported, isoLocal, esc } from "./js/missions.js";
   import { getSharedFile, uploadSharedFile, downloadSharedFile } from "./js/duty.js";
+  import { mountAdvance } from "./js/advance-view.js";
   import { loadCrew } from "./js/crew.js";
   import { addUnavailable, removeUnavailable } from "./js/queue.js";
   import { MAX_OFF_DAYS } from "./js/availability.js";
@@ -218,6 +235,19 @@
     const TH_MON = ["ม.ค.","ก.พ.","มี.ค.","เม.ย.","พ.ค.","มิ.ย.","ก.ค.","ส.ค.","ก.ย.","ต.ค.","พ.ย.","ธ.ค."];
     const thShort = (d) => { const [y, m, dd] = d.split("-").map(Number); return `${dd} ${TH_MON[m - 1]}${String(y + 543).slice(-2)}`; };
 
+    // =================== แท็บย่อย: ภารกิจ / ภารกิจล่วงหน้า (จำไว้ใน #advance) ===================
+    let adv = null;
+    function showTab(t) {
+      document.querySelectorAll(".tabs [data-tab]").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
+      document.getElementById("tab-missions").hidden = t !== "missions";
+      document.getElementById("tab-advance").hidden = t !== "advance";
+      document.getElementById("pageSub").textContent = t === "advance"
+        ? "ไฟล์ภารกิจล่วงหน้าล่าสุด · สีเหลือง = ภารกิจฝูง ๖๐๓ / บ.ล.๑๖" : "กดที่วันเพื่อดูสรุปภารกิจของวันนั้น";
+      history.replaceState(null, "", t === "advance" ? "#advance" : location.pathname + location.search);
+      if (t === "advance" && !adv) { adv = mountAdvance(document.getElementById("advView"), { planner }); adv.load(curFile); }
+    }
+    document.querySelector(".tabs").addEventListener("click", (e) => { const b = e.target.closest("[data-tab]"); if (b) showTab(b.dataset.tab); });
+
     // =================== ไฟล์ภารกิจล่วงหน้า ===================
     const SLOT = "advance_missions";
     let curFile = null;
@@ -235,7 +265,7 @@
           `${file.uploader ? " · โดย " + file.uploader : ""}${kb ? " · " + kb : ""}`;
       }
       document.getElementById("fbDown").hidden = !file;
-      document.getElementById("fbView").hidden = !file || !/\.pdf$/i.test(file.file_name || "");
+      if (adv) adv.load(file);
       document.getElementById("fbDrop").hidden = !planner || !!error;
     }
     document.getElementById("fbDown").addEventListener("click", async (e) => {
@@ -265,7 +295,8 @@
     ["dragover", "dragenter"].forEach(ev => fbDrop.addEventListener(ev, (e) => { e.preventDefault(); fbDrop.classList.add("over"); }));
     ["dragleave", "drop"].forEach(ev => fbDrop.addEventListener(ev, () => fbDrop.classList.remove("over")));
     fbDrop.addEventListener("drop", (e) => { e.preventDefault(); uploadAdvance(e.dataTransfer.files[0]); });
-    loadFileBox();
+    await loadFileBox();
+    if (location.hash === "#advance") showTab("advance");
 
   }
 </script>
