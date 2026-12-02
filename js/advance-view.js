@@ -23,6 +23,14 @@ export const ADVANCE_CSS = `
   .adv-zoom button{width:30px;height:30px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface);color:var(--ink);cursor:pointer;font-size:16px;line-height:1}
   .adv-zoom span{min-width:44px;text-align:center;font-family:"IBM Plex Mono",monospace}
   .adv-pages{overflow-x:auto;padding-bottom:30px}
+  /* เต็มจอ (Fullscreen API) */
+  .adv-root:fullscreen{overflow:auto;background:var(--bg,#f3f4f6);padding:10px 14px}
+  .adv-root:fullscreen .adv-bar{top:0!important}
+  .adv-root:-webkit-full-screen{overflow:auto;background:var(--bg,#f3f4f6);padding:10px 14px;width:100%;height:100%}
+  /* สำรอง: เบราว์เซอร์ที่ไม่ให้เต็มจอจริง (iPhone ฯลฯ) → คลุมทั้งหน้าต่างแทน */
+  .adv-root.adv-max{position:fixed;inset:0;z-index:1000;overflow:auto;background:var(--bg,#f3f4f6);padding:10px 14px}
+  .adv-root.adv-max .adv-bar{top:0!important}
+  body.adv-noscroll{overflow:hidden}
   .adv-pv{position:relative;margin:0 auto 14px;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.15),0 8px 24px -12px rgba(0,0,0,.35)}
   .adv-pv canvas{display:block;width:100%;height:100%}
   .adv-pv .lay{position:absolute;inset:0}
@@ -53,6 +61,7 @@ export const ADVANCE_CSS = `
   .adv-msg{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:24px;text-align:center;color:var(--muted)}
 `;
 
+const MAX_PX = navigator.maxTouchPoints > 1 && /iPhone|iPad|Macintosh|Android/.test(navigator.userAgent) ? 16e6 : 28e6;
 const store = { get(k){ try { return localStorage.getItem("adv:" + k); } catch { return null; } }, set(k, v){ try { localStorage.setItem("adv:" + k, v); } catch {} } };
 
 export function mountAdvance(root, { planner = false } = {}) {
@@ -73,12 +82,42 @@ export function mountAdvance(root, { planner = false } = {}) {
       <button class="btn sm" data-copy title="คัดลอกข้อความบรรทัดที่ไฮไลต์ (พร้อมหัววันที่) — วางใน LINE / Excel ได้ · หรือลากเลือกข้อความบนไฟล์แล้วคัดลอกเอง">📋 คัดลอกที่ไฮไลต์</button>
       <button class="btn sm" data-export title="ดาวน์โหลดไฟล์ PDF ที่มีแถบสีเหลืองตามที่เห็นบนจอ">⬇️ PDF แบบไฮไลต์</button>
       <div class="adv-zoom"><button data-z="-1" title="ย่อ">−</button><span data-zl>100%</span><button data-z="1" title="ขยาย">+</button></div>
+      <button class="btn sm" data-fs hidden title="แสดงไฟล์เต็มจอ (กด Esc เพื่อออก)">⛶ เต็มจอ</button>
     </div>
     <div class="adv-pages"></div>`;
   const bar = root.querySelector(".adv-bar"), pagesEl = root.querySelector(".adv-pages"), tools = root.querySelector("[data-tools]");
   const msg = (t) => { pagesEl.innerHTML = `<div class="adv-msg">${t}</div>`; };
   const stick = () => { bar.style.top = ((document.querySelector(".topbar")?.offsetHeight || 0) + 6) + "px"; };   // ใต้แถบเมนู (สูง 1–2 บรรทัด)
   addEventListener("resize", stick);
+  root.classList.add("adv-root");
+
+  // ⛶ เต็มจอ — ใช้ Fullscreen API ถ้าได้ · ไม่ได้ (iPhone / ถูกบล็อก) → คลุมทั้งหน้าต่างแทน (.adv-max)
+  const fsBtn = root.querySelector("[data-fs]");
+  fsBtn.hidden = false;
+  const fsEl = () => document.fullscreenElement || document.webkitFullscreenElement;
+  const setMax = (on) => { root.classList.toggle("adv-max", on); document.body.classList.toggle("adv-noscroll", on); onFs(); };
+  fsBtn.addEventListener("click", async () => {
+    if (root.classList.contains("adv-max")) return setMax(false);
+    if (fsEl()) return (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+    const req = root.requestFullscreen || root.webkitRequestFullscreen;
+    const enabled = document.fullscreenEnabled ?? document.webkitFullscreenEnabled;
+    try {
+      if (!req || enabled === false) throw 0;
+      await Promise.race([req.call(root), new Promise((_, no) => setTimeout(no, 700))]);   // บางที่ promise ค้าง ไม่ตอบ
+      if (!fsEl()) throw 0;
+    } catch { if (!fsEl()) setMax(true); }
+  });
+  addEventListener("keydown", (e) => { if (e.key === "Escape" && root.classList.contains("adv-max")) setMax(false); });
+  function onFs() { fsBtn.textContent = fsEl() === root || root.classList.contains("adv-max") ? "✕ ออกจากเต็มจอ" : "⛶ เต็มจอ"; }
+  document.addEventListener("fullscreenchange", onFs);
+  document.addEventListener("webkitfullscreenchange", onFs);
+
+  // ย้ายหน้าต่างไปจออื่น / ซูมเบราว์เซอร์ (devicePixelRatio เปลี่ยน) → วาดใหม่ให้คมตามจอ
+  const watchDpr = () => {
+    const mq = matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+    mq.addEventListener("change", () => { watchDpr(); draw(); }, { once: true });
+  };
+  watchDpr();
 
   let pages = [], marks = new Map(), marksReady = false, zoom = +store.get("zoom") || 1, seq = 0, tool = "", loadSeq = 0;
   const lit = (r) => (marks.has(r.sig) ? marks.get(r.sig) : r.auto);
@@ -125,8 +164,9 @@ export function mountAdvance(root, { planner = false } = {}) {
     const my = ++seq;
     root.querySelector("[data-zl]").textContent = Math.round(zoom * 100) + "%";
     if (!pages.length || !pagesEl.clientWidth) return;
-    const W = Math.min(pagesEl.clientWidth, 1500) * zoom;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    // เต็มความกว้างที่มี (ไม่จำกัด 1500px แล้ว) · ความละเอียด ≥ 2 เท่าของจอ (จอปกติก็วาด 2x → ตัวหนังสือคม ไม่แตกเมื่อขยาย)
+    const W = pagesEl.clientWidth * zoom;
+    const want = Math.min(Math.max(window.devicePixelRatio || 1, 2), 3);
     const frag = [];
     for (const [i, p] of pages.entries()) {
       const base = p.page.getViewport({ scale: 1 });
@@ -134,6 +174,8 @@ export function mountAdvance(root, { planner = false } = {}) {
       const box = document.createElement("div");
       box.className = "adv-pv"; box.style.width = vp.width + "px"; box.style.height = vp.height + "px";
       box.style.setProperty("--scale-factor", vp.scale);
+      // canvas ใหญ่เกินขีดจำกัด วาดไม่ออก → ลดความละเอียดหน้านั้นลงพอดี (iPhone/iPad ~16 ล้านพิกเซล · คอม 28 ล้าน)
+      const dpr = Math.min(want, Math.sqrt(MAX_PX / (vp.width * vp.height)));
       const cv = document.createElement("canvas");
       cv.width = Math.floor(vp.width * dpr); cv.height = Math.floor(vp.height * dpr);
       const lay = document.createElement("div"); lay.className = "lay";

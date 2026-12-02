@@ -54,6 +54,8 @@
   .filebox .drop:hover,.filebox .drop.over{border-color:var(--primary);background:var(--primary-soft)}
   .filebox .drop b{font-size:14.5px;color:var(--ink)}
   .filebox .drop.busy{pointer-events:none;opacity:.6}
+  /* แท็บภารกิจล่วงหน้า: ใช้ความกว้างเต็มหน้าต่าง (ผู้ใช้ขอ 2 ธ.ค. 69) */
+  body.adv-wide main .wrap{max-width:none;padding:0 clamp(10px,1.5vw,24px)}
 </style>
 </head>
 <body>
@@ -241,6 +243,7 @@
       document.querySelectorAll(".tabs [data-tab]").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
       document.getElementById("tab-missions").hidden = t !== "missions";
       document.getElementById("tab-advance").hidden = t !== "advance";
+      document.body.classList.toggle("adv-wide", t === "advance");
       document.getElementById("pageSub").textContent = t === "advance"
         ? "ไฟล์ภารกิจล่วงหน้าล่าสุด · สีเหลือง = ภารกิจฝูง ๖๐๓ / บ.ล.๑๖" : "กดที่วันเพื่อดูสรุปภารกิจของวันนั้น";
       history.replaceState(null, "", t === "advance" ? "#advance" : location.pathname + location.search);
