@@ -17,7 +17,7 @@
     --q-hol:#3A414C; --q-off:#7A3F3B; --q-off-strong:#E07B7B; --q-grid:#2A3544; --q-ovr:#A78BFA; }}
   :root[data-theme="dark"]{ --q-hol:#3A414C; --q-off:#7A3F3B; --q-off-strong:#E07B7B; --q-grid:#2A3544; --q-ovr:#A78BFA; }
 
-  main .wrap{max-width:none}
+  main .wrap{max-width:1500px}
   .q-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0 12px}
   .q-h{display:flex;align-items:center;flex-wrap:wrap;gap:6px 14px}
   .q-future{display:inline-flex;align-items:center;gap:6px;font-family:"IBM Plex Sans Thai",sans-serif;font-size:13px;font-weight:500;
@@ -179,16 +179,7 @@
   .af-row .btn{flex:none}
   .af-row.af-new{border-style:dashed;border-color:var(--primary);background:var(--surface)}
   .af-row.af-new input:first-child{flex:1;width:auto;font-family:inherit;text-transform:none}
-  /* จอคอม: ทั้งเดือนพอดีหน้าต่าง ไม่ต้องเลื่อนซ้าย-ขวา (มือถือเลื่อนแบบเดิม) · รหัสยาวตัดลงบรรทัดใหม่ */
-  @media (min-width:901px){
-    table.q{width:100%}
-    table.q thead th[data-date]{width:2.7%;min-width:0}
-    table.q th.name,table.q td.name{min-width:0;padding:0 6px}
-    table.q th.cnt,table.q td.cnt{min-width:0;padding:0 3px;font-size:11px}
-    .chip{padding:0 1px;overflow-wrap:anywhere;line-height:1.1}
-    table.dgrid.hs td.hs-base{min-width:0}
-  }
-  @media (min-width:901px) and (max-width:1700px){ table.q .name2{display:none} }   /* เห็นชื่อด้านซ้ายตลอดแล้ว */
+  @media (min-width:901px){ table.dgrid.hs td.hs-base{min-width:0} }   /* แท็บวันหยุด: พอดีหน้าต่าง */
   .missing{background:var(--accent-soft);color:var(--warn);border-radius:9px;padding:10px 13px;font-size:12.5px;margin-bottom:12px}
 </style>
 </head>
@@ -595,9 +586,8 @@
     function pinQueueHead() {
       const th = table.tHead?.rows[0]?.cells; if (!th) return;
       const top = document.querySelector(".topbar")?.getBoundingClientRect().bottom || 0;
-      const z = +table.style.zoom || 1;                                    // ตารางถูกย่อ (js/fit-width.js)
-      const r = table.getBoundingClientRect(), h = th[0].getBoundingClientRect().height;
-      const off = Math.max(0, Math.min(top - r.top, r.height - h * 2)) / z;
+      const r = table.getBoundingClientRect(), h = th[0].offsetHeight;
+      const off = Math.max(0, Math.min(top - r.top, r.height - h * 2));
       const v = off ? `translateY(${off}px)` : "";
       if (th[0].style.transform !== v) for (const c of th) c.style.transform = v;
     }
