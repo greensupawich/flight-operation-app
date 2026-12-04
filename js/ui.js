@@ -4,6 +4,7 @@
 import { signOut, canPlan, isAdmin } from "./auth.js";
 import { DB_ENV, supabase } from "./supabase.js";
 import { esc as escHtml } from "./esc.js";
+import "./fit-width.js";                                                    // จอคอม: ตารางกว้างย่อให้พอดี
 const EMBLEM = new URL("../assets/emblem-603.png", import.meta.url).href;   // ตรา ฝูง.603 (มุมซ้ายบน)
 
 

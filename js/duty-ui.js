@@ -49,7 +49,18 @@ const CSS = `
   table.dgrid td.dg-sum{min-width:70px;font-weight:700;background:var(--surface-2)}
   table.dgrid td.dg-sum.dg-last{min-width:84px;font-family:"IBM Plex Mono",monospace;font-size:11.5px;color:var(--primary)}
   table.dgrid td.dg-note{min-width:150px;padding:0 4px}
-  table.dgrid td.dg-note input{width:100%;font-size:12px;padding:3px 5px;margin:0}`;
+  table.dgrid td.dg-note input{width:100%;font-size:12px;padding:3px 5px;margin:0}
+  /* จอคอม: พอดีหน้าต่าง ไม่ต้องเลื่อนซ้าย-ขวา — วันที่ตัดเป็น 2 บรรทัด */
+  @media (min-width:901px){
+    table.dgrid{width:100%}
+    table.dgrid th{white-space:normal;padding:0 3px}
+    table.dgrid .dg-nm{min-width:0;padding:0 5px}
+    table.dgrid td.dg-c{min-width:32px;padding:0 2px;white-space:normal;line-height:1.15;font-size:10.5px;position:relative}
+    table.dgrid td.dg-c input{position:absolute;inset-inline-start:0;top:3px;z-index:4}
+    table.dgrid td.dg-sum{min-width:0;padding:0 3px}
+    table.dgrid td.dg-sum.dg-last{min-width:0;font-size:10.5px}
+    table.dgrid td.dg-note{min-width:100px}
+  }`;
 
 const HTML = (mainLabel, tabs) => `
   <nav class="dtabs" id="dtabs">

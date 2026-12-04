@@ -49,6 +49,16 @@
   .pm td.note span{display:block;font-size:11.5px;padding:3px 4px}
   .pm .tot{font-weight:700;min-width:62px;position:sticky;right:0;z-index:2}
   .pm thead .tot{z-index:4}
+  /* จอคอม: ทั้งเดือนพอดีหน้าต่าง · หลายเที่ยวในวันเดียวตัดลงบรรทัดใหม่ */
+  @media (min-width:901px){
+    table.pm{width:100%}
+    .pm .name{min-width:0;padding:4px 6px}
+    .pm .lab{min-width:0;padding:0 4px;font-size:10.5px;position:static}
+    .pm td.d{min-width:0;width:2.7%;white-space:normal;line-height:1.2}
+    .pm td.hrs,.pm td.ac,.pm td.note span{font-size:10.5px}
+    .pm td.note input{min-width:0;padding:3px 1px;font-size:10.5px}
+    .pm .tot{min-width:0;padding:0 4px}
+  }
   .empty{padding:40px;text-align:center;color:var(--muted)}
 </style>
 </head>

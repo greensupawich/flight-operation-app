@@ -29,8 +29,18 @@
         font-size:12.5px;line-height:1.65;margin-bottom:20px}
   .note b{font-weight:700}
   /* ตารางทะเบียน: กว้างพอสำหรับทุกคอลัมน์ ถ้าจอแคบให้เลื่อนแนวนอนแทนการบีบช่องชื่อ */
-  main .wrap{max-width:1560px}
+  main .wrap{max-width:1720px}
   .tablewrap table#roster{min-width:1200px;table-layout:fixed}
+  /* จอคอม: แบ่งคอลัมน์เป็น % ให้พอดีหน้าต่าง ไม่ต้องเลื่อนซ้าย-ขวา */
+  @media (min-width:901px){
+    #roster th,#roster td{padding:8px 4px}
+    #roster td input:not([type=checkbox]),#roster td select{padding:6px 5px}
+    #roster th:nth-child(1){width:6.5%!important}  #roster th:nth-child(2){width:12.5%!important} #roster th:nth-child(3){width:10.5%!important}
+    #roster th:nth-child(4){width:11%!important}   #roster th:nth-child(5){width:9.5%!important}  #roster th:nth-child(6){width:5.5%!important}
+    #roster th:nth-child(7),#roster th:nth-child(8){width:9%!important}
+    #roster th:nth-child(9),#roster th:nth-child(10){width:6%!important}
+    #roster th:nth-child(11){width:6%!important}   #roster th:nth-child(12){width:8.5%!important}
+  }
   #roster th{white-space:normal;line-height:1.3}
   #roster td:last-child{white-space:nowrap}
   /* ช่องความพร้อมบิน (currency) 500 / 600 */
