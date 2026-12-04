@@ -128,7 +128,6 @@
       </div>
       <div class="cal" id="cal"><div class="empty" style="grid-column:1/-1">กำลังโหลด…</div></div>
       <div class="dsum" id="dsum"></div>
-      <datalist id="dutyCrewList"></datalist>
     </section>
     <section id="checkTab">
     <div class="bar" id="bar"></div>
@@ -147,7 +146,8 @@
   import { requireAuth, canPlan } from "./js/auth.js";
   import { renderTopbar } from "./js/ui.js";
   import { supabase } from "./js/supabase.js";
-  import { fmtPhone } from "./js/missions.js";
+  import { fmtPhone, qualStyle } from "./js/missions.js";
+  import { attachSuggest } from "./js/combobox.js";
 
   const profile = await requireAuth();
   if (!profile) throw new Error("no auth");
@@ -422,7 +422,7 @@
   const SUB_DUTY = "ตารางเวร น.จัดบิน · ช่องวันที่ = วันเข้าเวร (จัดภารกิจของวันถัดไป) · เป็นค่าเดียวกับช่อง น.จัดบิน ท้ายกระดานหน้าหลัก";
   let dMonth = (() => { const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), 1); })();
   let dutyCrewP = null, dutyLoaded = false;
-  const dutyCrew = () => (dutyCrewP ||= supabase.from("crew_members").select("full_name,phone").eq("active", true).order("full_name")
+  const dutyCrew = () => (dutyCrewP ||= supabase.from("crew_members").select("id,code,full_name,position,phone").eq("active", true).order("full_name")
     .then(({ data }) => data || [], () => { dutyCrewP = null; return []; }));
 
   function showTab(t) {
@@ -439,14 +439,13 @@
     const first = ymd(new Date(y, m, 1)), last = ymd(new Date(y, m + 1, 0));
     const mFirst = ymd(new Date(y, m, 2)), mLast = ymd(new Date(y, m + 1, 1));   // วันภารกิจ = วันเข้าเวร + 1
     $("dTitle").textContent = `${TH_MONTH[m]} ${y + 543}`;
-    const [notes, hols, crew] = await Promise.all([
+    const [notes, hols] = await Promise.all([
       supabase.from("day_notes").select("log_date,duty_officer,duty_phone").gte("log_date", mFirst).lte("log_date", mLast),
       supabase.from("holidays").select("holiday_date,name").gte("holiday_date", first).lte("holiday_date", last),
-      dutyCrew(),
+      dutyCrew(),                                      // โหลดทะเบียนไว้ให้ช่องชื่อ
     ]);
     if (notes.error) { $("cal").innerHTML = `<div class="empty" style="grid-column:1/-1">โหลดไม่สำเร็จ: ${esc(notes.error.message)}</div>`; return; }
     if (y !== dMonth.getFullYear() || m !== dMonth.getMonth()) return;            // เปลี่ยนเดือนระหว่างโหลด
-    $("dutyCrewList").innerHTML = crew.map((c) => `<option value="${esc(c.full_name)}"></option>`).join("");
     const byDate = new Map((notes.data || []).map((r) => [r.log_date, r]));
     const holMap = new Map((hols.data || []).map((h) => [h.holiday_date, h.name || "วันหยุด"]));
     const today = ymd(new Date()), lead = new Date(y, m, 1).getDay(), days = new Date(y, m + 1, 0).getDate();
@@ -459,7 +458,7 @@
       const cls = ["dc", w === 0 || w === 6 ? "we" : "", hn ? "hol" : "", k === today ? "today" : "", r.duty_officer ? "filled" : ""].join(" ");
       html += `<div class="${cls}" data-date="${k}" data-mdate="${mk}">
         <div class="dh"><b>${d}</b><span class="dw">${TH_DOW[w]}</span><span class="hn" title="${esc(hn || "")}">${esc(hn || "")}</span><span class="st"></span></div>
-        <input class="nm" list="dutyCrewList" autocomplete="off" value="${esc(r.duty_officer || "")}" data-name="${esc(r.duty_officer || "")}" data-phone="${esc(r.duty_phone || "")}" placeholder="จัดภารกิจวันที่ ${mLabel}" title="เข้าเวรวันที่ ${d} · จัดภารกิจวันที่ ${mLabel}" aria-label="น.จัดบิน เข้าเวรวันที่ ${d} จัดภารกิจวันที่ ${mLabel}">
+        <input class="nm" autocomplete="off" value="${esc(r.duty_officer || "")}" data-name="${esc(r.duty_officer || "")}" data-phone="${esc(r.duty_phone || "")}" placeholder="จัดภารกิจวันที่ ${mLabel}" title="เข้าเวรวันที่ ${d} · จัดภารกิจวันที่ ${mLabel}" aria-label="น.จัดบิน เข้าเวรวันที่ ${d} จัดภารกิจวันที่ ${mLabel}">
       </div>`;
     }
     $("cal").innerHTML = html;
@@ -487,6 +486,9 @@
   $("dNext").addEventListener("click", () => shiftMonth(1));
   $("dToday").addEventListener("click", () => { const n = new Date(); dMonth = new Date(n.getFullYear(), n.getMonth(), 1); loadDuty(); });
 
+  // ช่องชื่อ: ค้นจากทะเบียนด้วยชื่อ / รหัส (ยังพิมพ์ชื่อนอกทะเบียนได้)
+  attachSuggest($("cal"), ".nm", async () => (await dutyCrew()).map((c) => ({ id: c.id, label: c.full_name, hint: c.code,
+    tag: c.position ? { text: c.position, style: qualStyle(c.position) } : null })));
   // บันทึกเมื่อออกจากช่อง (change) — upsert ตาม log_date = วันภารกิจ (data-mdate = วันในช่อง + 1)
   //  ตารางเวรไม่แสดงเบอร์ (ผู้ใช้ขอ 16 พ.ย. 69) แต่ยังบันทึก duty_phone ให้หน้าหลัก:
   //  ชื่อตรงกับทะเบียน → เบอร์จากทะเบียน · ชื่อเดิม (ไม่เปลี่ยน) → เบอร์เดิม · ชื่อนอกทะเบียน/ลบชื่อ → ไม่มีเบอร์

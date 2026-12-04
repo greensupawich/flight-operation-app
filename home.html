@@ -222,12 +222,13 @@
 <script type="module">
   import { getCurrentProfile, canPlan } from "./js/auth.js";
   import { renderTopbar } from "./js/ui.js";
-  import { loadMissionsByDate, reportOf, loadCrewRoster, DEFAULT_CREW_SLOTS, stbyLabel, fmtPhone, fmtPhonesIn, splitDefect } from "./js/missions.js";
+  import { loadMissionsByDate, reportOf, loadCrewRoster, DEFAULT_CREW_SLOTS, stbyLabel, fmtPhone, fmtPhonesIn, splitDefect, qualStyle } from "./js/missions.js";
   import { sheetHTML, orderMissions, hasCustomOrder, wireReorder, resetOrder, wireSheetDelete } from "./js/mission-sheet.js";
   import { loadAircraft, loadDefects, loadChecks, boardAsOf, boardAhead } from "./js/status.js";
   import { supabase } from "./js/supabase.js";
   import { exportBoardXlsx, defaultBoardFileName, renderBoardHtml, fitShrinkCells, BOARD_HTML_CSS, boardToPngBlob } from "./js/board-excel.js";
   import { wireSheetEdit, wireCrewDrag } from "./js/sheet-edit.js";
+  import { attachSuggest } from "./js/combobox.js";
   import { openDailySheet } from "./js/daily-sheet.js";
   import { openDailyReport } from "./js/daily-report.js";
 
@@ -335,7 +336,7 @@
         <div class="lb">${labelHTML}</div>
         <div class="show">${show}</div>
         ${planner ? `<div class="edit">
-          <input data-officer="${key}" list="dutyCrewList" autocomplete="off" value="${esc(officer)}" placeholder="พิมพ์/เลือกชื่อจากทะเบียนนักบิน">
+          <input data-officer="${key}" autocomplete="off" value="${esc(officer)}" placeholder="พิมพ์ชื่อหรือรหัส แล้วเลือก">
           <input class="ph" data-phone="${key}" value="${esc(phone)}" placeholder="เบอร์โทร">
         </div>` : ""}
       </div>`;
@@ -372,7 +373,7 @@
     }
 
     let dutyCrewP = null;               // ทะเบียนนักบิน (ชื่อ + เบอร์) สำหรับช่อง น.จัดบิน — โหลดครั้งเดียวเมื่อกดแก้ไข
-    const dutyCrew = () => (dutyCrewP ||= supabase.from("crew_members").select("full_name,phone").eq("active", true).order("full_name")
+    const dutyCrew = () => (dutyCrewP ||= supabase.from("crew_members").select("id,code,full_name,position,phone").eq("active", true).order("full_name")
       .then(({ data }) => data || [], () => { dutyCrewP = null; return []; }));
     function wireFoot() {
       const foot = document.getElementById("foot");
@@ -387,17 +388,10 @@
         cancelBtn.style.display = on ? "" : "none";
         fitWidth();
       };
-      // ชื่อ น.จัดบิน = เลือกจากทะเบียนนักบิน (datalist · ยังพิมพ์เองได้) · ชื่อตรงกับในทะเบียน → ใส่เบอร์โทรให้อัตโนมัติ (ผู้ใช้ขอ 16 พ.ย. 69)
-      editBtn.addEventListener("click", async () => {
-        toggle(true);
-        const crew = await dutyCrew();
-        if (!foot.querySelector("#dutyCrewList")) {
-          const dl = document.createElement("datalist");
-          dl.id = "dutyCrewList";
-          dl.innerHTML = crew.map((c) => `<option value="${esc(c.full_name)}">${esc(fmtPhone(c.phone || ""))}</option>`).join("");
-          foot.append(dl);
-        }
-      });
+      // ชื่อ น.จัดบิน = เลือกจากทะเบียนนักบิน ค้นด้วยชื่อ/รหัส (ยังพิมพ์เองได้) · ชื่อตรงกับในทะเบียน → ใส่เบอร์โทรให้อัตโนมัติ (ผู้ใช้ขอ 16 พ.ย. 69)
+      editBtn.addEventListener("click", () => { toggle(true); dutyCrew(); });
+      attachSuggest(foot, "[data-officer]", async () => (await dutyCrew()).map((c) => ({ id: c.id, label: c.full_name, hint: c.code,
+        tag: c.position ? { text: c.position, style: qualStyle(c.position) } : null })));
       const normName = (t) => String(t || "").replace(/\s+/g, "");
       foot.addEventListener("input", async (e) => {
         const key = e.target.dataset?.officer; if (!key) return;

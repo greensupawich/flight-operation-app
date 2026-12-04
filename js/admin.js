@@ -4,6 +4,7 @@
 // =====================================================================
 import { esc } from "./esc.js";
 import { supabase } from "./supabase.js";
+import { attachSuggest } from "./combobox.js";
 
 export const ROLES  = ["admin","planner","pilot","crew","viewer"];
 export const ROLE_LABEL = {
@@ -128,12 +129,8 @@ export function renderUsers(tbody, profiles, onDone, crew = [], selfId = null) {
   // ช่องผูกชื่อในทะเบียนนักบิน — เจ้าหน้าที่ (crew) รายงานหลังบินได้เฉพาะภารกิจที่ชื่อตัวเองอยู่ในลูกเรือ (นักบินได้ทุกภารกิจ — migration_46)
   function crewCell(p) {
     const sug = !p.crew_member_id ? suggestCrew(p, crew) : null;
-    const opts = crew.filter((c) => c.active !== false || c.id === p.crew_member_id)
-      .map((c) => {
-        const taken = linked.has(c.id) && linked.get(c.id) !== p.id;
-        return `<option value="${c.id}" ${c.id === p.crew_member_id ? "selected" : ""} ${taken ? "disabled" : ""}>${esc(c.full_name)}${c.position ? " · " + esc(c.position) : ""}${taken ? " (ผูกแล้ว)" : ""}</option>`;
-      }).join("");
-    return `<select data-crew style="min-width:150px"><option value="">— ไม่ผูก —</option>${opts}</select>
+    const cur = crew.find((c) => c.id === p.crew_member_id);
+    return `<input data-crew data-pick-id="${cur ? cur.id : ""}" value="${esc(cur?.full_name || "")}" autocomplete="off" placeholder="— ไม่ผูก — พิมพ์ชื่อ/รหัส" style="min-width:170px">
       ${sug && !linked.has(sug.id) ? `<div class="muted" style="font-size:11.5px;margin-top:3px">แนะนำ: <a href="#" data-sug="${sug.id}">${esc(sug.full_name)}</a></div>` : ""}
       ${p.role === "crew" && !p.crew_member_id ? `<div style="font-size:11.5px;color:var(--warn);margin-top:2px">ยังไม่ผูก → รายงานหลังบินไม่ได้</div>` : ""}`;
   }
@@ -162,8 +159,14 @@ export function renderUsers(tbody, profiles, onDone, crew = [], selfId = null) {
     : `<tr><td colspan="6" class="empty">ยังไม่มีผู้ใช้ที่อนุมัติแล้ว</td></tr>`;
 
   tbody.querySelectorAll("[data-sug]").forEach((a) => a.addEventListener("click", (e) => {
-    e.preventDefault(); a.closest("tr").querySelector("[data-crew]").value = a.dataset.sug;
+    e.preventDefault();
+    const el = a.closest("tr").querySelector("[data-crew]");
+    el.value = a.textContent; el.dataset.pickId = a.dataset.sug;
   }));
+  // ช่องผูกชื่อ: ค้นด้วยชื่อ / รหัส · ไม่แสดงคนที่ผูกกับบัญชีอื่นแล้ว · ลบข้อความ = ไม่ผูก
+  if (hasLink) tbody.querySelectorAll("tr[data-id]").forEach((tr) => attachSuggest(tr, "[data-crew]", () => crew
+    .filter((c) => (c.active !== false || tr.querySelector("[data-crew]").dataset.pickId === String(c.id)) && (!linked.has(c.id) || linked.get(c.id) === tr.dataset.id))
+    .map((c) => ({ id: c.id, label: c.full_name, hint: c.code })), { strict: true }));
   tbody.querySelectorAll("[data-save]").forEach((b) =>
     b.addEventListener("click", async (e) => {
       const tr = e.target.closest("tr");
@@ -171,7 +174,7 @@ export function renderUsers(tbody, profiles, onDone, crew = [], selfId = null) {
       const cs = tr.querySelector("[data-crew]");
       const err = await updateUser(tr.dataset.id,
         tr.querySelector("[data-role]").value, tr.querySelector("[data-status]").value,
-        cs ? (cs.value || null) : undefined);
+        cs ? (cs.dataset.pickId || null) : undefined);
       b.disabled = false; b.textContent = err ? "บันทึก" : "✓";
       if (err) alert("ไม่สำเร็จ: " + err.message); else onDone && onDone();
     }));

@@ -61,7 +61,7 @@ const HTML = (mainLabel, tabs) => `
   <section id="dt-duty" hidden>
     <div class="dbar">
       <b id="dutyTitle"></b><span class="muted" id="dutySub"></span>
-      <input id="dutyFind" placeholder="ค้นหาชื่อ" style="width:140px;margin-inline-start:auto">
+      <input id="dutyFind" placeholder="ค้นหาชื่อ / รหัส" style="width:140px;margin-inline-start:auto">
     </div>
     <div class="tablewrap gridwrap"><table class="dgrid">
       <thead id="dutyHead"></thead>
@@ -182,7 +182,7 @@ export function mountDutyTabs({ host, mainEl, mainLabel = "หน้าหลั
   }
   function renderDuty() {
     const q = $("dutyFind").value.trim();
-    const crew = (crewList || []).filter((c) => !q || c.full_name.includes(q));
+    const crew = (crewList || []).filter((c) => !q || c.full_name.includes(q) || String(c.code || "").toLowerCase().includes(q.toLowerCase()));
     const most = Math.max(0, ...crew.map((c) => (duty.days.get(c.id) || []).length));
     const ncol = Math.max(COLS, most + (planner ? 1 : 0));
     $("dutyHead").innerHTML = `<tr><th class="dg-nm">NAME</th>${Array.from({ length: ncol }, (_, k) => `<th>${k + 1}</th>`).join("")}

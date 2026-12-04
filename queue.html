@@ -241,7 +241,7 @@
     holSheetEl.id = "dt-holq";
     holSheetEl.innerHTML = `
       <div class="dbar"><b>คิววันหยุด · ใบรายชื่อ</b><span class="muted" id="hsSub"></span>
-        <input id="hsFind" placeholder="ค้นหาชื่อ" style="width:140px;margin-inline-start:auto"></div>
+        <input id="hsFind" placeholder="ค้นหาชื่อ / รหัส" style="width:140px;margin-inline-start:auto"></div>
       <div class="tablewrap gridwrap"><table class="dgrid hs">
         <thead id="hsHead"></thead><tbody id="hsRows"><tr><td class="empty">กำลังโหลด…</td></tr></tbody></table></div>
       <div class="msgline" id="hsMsg"></div>
@@ -749,7 +749,7 @@
       if (!holRanks || !holData?.count) return null;
       const q = all ? "" : (document.getElementById("hsFind")?.value || "").trim();
       const groups = [["IPP", "IP / P"], ["CP", "CP"]].map(([g, title]) => ({ title,
-        list: data.crew.filter(c => holRanks.get(c.id)?.group === g && (!q || c.full_name.includes(q)))
+        list: data.crew.filter(c => holRanks.get(c.id)?.group === g && (!q || c.full_name.includes(q) || String(c.code || "").toLowerCase().includes(q.toLowerCase())))
           .sort((x, y) => (holRanks.get(x.id).rank ?? 1e9) - (holRanks.get(y.id).rank ?? 1e9) || holRanks.get(x.id).idx - holRanks.get(y.id).idx)
           .map(c => {
           const r = holRanks.get(c.id), man = holData.manual.get(c.id) || new Set();

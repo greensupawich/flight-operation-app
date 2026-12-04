@@ -93,7 +93,7 @@
     <details id="offRangeBox" hidden style="background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px 16px;margin-top:22px;box-shadow:var(--shadow)">
       <summary style="cursor:pointer;font-weight:600;font-size:14px">🟥 ตั้ง "ไม่ว่าง" ของนักบินเป็นช่วงวันที่ (กรอกทีเดียว ไม่ต้องไล่ทีละวัน)</summary>
       <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin-top:12px">
-        <div><label style="font-size:12px">นักบิน</label><br><select id="orPilot" style="min-width:210px"></select></div>
+        <div><label style="font-size:12px">นักบิน (พิมพ์ชื่อหรือรหัส)</label><br><div id="orPilot" style="width:250px;max-width:100%"></div></div>
         <div><label style="font-size:12px">ตั้งแต่วันที่</label><br><input type="date" id="orFrom" style="width:auto"></div>
         <div><label style="font-size:12px">ถึงวันที่</label><br><input type="date" id="orTo" style="width:auto"></div>
         <div style="flex:1;min-width:160px"><label style="font-size:12px">หมายเหตุ (ถ้ามี)</label><br><input id="orNote" placeholder="เช่น ลาพักผ่อน / ราชการ" style="width:100%"></div>
@@ -128,12 +128,12 @@
 <script type="module">
   import { requireAuth, canPlan } from "./js/auth.js";
   import { renderTopbar } from "./js/ui.js";
-  import { loadMonthCounts, loadMonthUnreported, isoLocal, esc } from "./js/missions.js";
+  import { loadMonthCounts, loadMonthUnreported, isoLocal, esc, qualStyle } from "./js/missions.js";
   import { getSharedFile, uploadSharedFile, downloadSharedFile } from "./js/duty.js";
   import { mountAdvance } from "./js/advance-view.js";
-  import { loadCrew } from "./js/crew.js";
+  import { attachCombo, comboHTML } from "./js/combobox.js";
   import { addUnavailable, removeUnavailable } from "./js/queue.js";
-  import { MAX_OFF_DAYS } from "./js/availability.js";
+  import { MAX_OFF_DAYS, loadRoster } from "./js/availability.js";
 
   const profile = await requireAuth();
   if (profile) {
@@ -160,10 +160,13 @@
       const fr = document.getElementById("orFrom"), to = document.getElementById("orTo");
       const msg = document.getElementById("orMsg");
       fr.value = todayStr; to.value = todayStr;
-      loadCrew(false).then((crew) => {
-        document.getElementById("orPilot").innerHTML = `<option value="">— เลือกนักบิน —</option>` +
-          crew.map(c => `<option value="${c.id}">${esc(c.full_name)} (${esc(c.code)})</option>`).join("");
-      });
+      let orPick = null;                 // นักบินที่เลือก (พิมพ์ชื่อ / รหัส / IP·P·CP เหมือนช่องชื่อในจัดบิน)
+      const orBox = document.getElementById("orPilot");
+      orBox.innerHTML = comboHTML("เช่น 57 แล้วเลือกจากรายการ");
+      loadRoster().then((crew) => attachCombo(orBox.querySelector(".cb"),
+        crew.map(c => ({ id: c.id, label: c.full_name, hint: c.code, aliases: c.aliases || [],
+                         tag: c.position ? { text: c.position, style: qualStyle(c.position) } : null })),
+        { emptyHtml: "ไม่พบในทะเบียนนักบิน", onChange: ({ item }) => { orPick = item; } }));
       const datesBetween = (x, z) => {
         const out = []; if (!x || !z) return out;
         let d = new Date(x + "T00:00:00"); const end = new Date(z + "T00:00:00");
@@ -172,9 +175,9 @@
         return out;
       };
       const readRange = () => {
-        const id = document.getElementById("orPilot").value;
+        const id = orPick?.id;
         const ds = datesBetween(fr.value, to.value);
-        if (!id) { msg.style.color = "var(--crit)"; msg.textContent = "กรุณาเลือกนักบิน"; return null; }
+        if (!id) { msg.style.color = "var(--crit)"; msg.textContent = "กรุณาเลือกนักบินจากรายการ (ช่องต้องขึ้น ✓ เขียว)"; return null; }
         if (!ds.length) { msg.style.color = "var(--crit)"; msg.textContent = "ช่วงวันที่ไม่ถูกต้อง (วันสิ้นสุดต้องไม่ก่อนวันเริ่ม)"; return null; }
         if (ds.length > MAX_OFF_DAYS) { msg.style.color = "var(--crit)"; msg.textContent = `ตั้งได้ครั้งละไม่เกิน ${MAX_OFF_DAYS} วัน`; return null; }
         return { id, ds };

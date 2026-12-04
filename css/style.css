@@ -173,6 +173,7 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--primary);outline
 .cb-list{position:absolute;z-index:40;inset-inline:0;top:calc(100% + 4px);max-height:230px;
          overflow-y:auto;background:var(--surface);border:1px solid var(--line-strong);
          border-radius:10px;box-shadow:0 10px 30px -10px rgba(0,0,0,.35)}
+.cb-float{position:fixed;inset:auto;z-index:90}      /* attachSuggest — ลอยเหนือตาราง */
 .cb-opt{padding:8px 11px;cursor:pointer;display:flex;justify-content:space-between;gap:10px;
         align-items:baseline;font-size:13px;border-bottom:1px solid var(--line)}
 .cb-opt:last-child{border-bottom:0}
