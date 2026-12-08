@@ -62,7 +62,7 @@ function cluster(vals, tol) {
  * วิเคราะห์ 1 หน้า → { cols:[x…], rows:[{ top, bottom, cells:[…], text, isDate }] } (พิกัด PDF: y ขึ้นบน)
  * ไม่พบตาราง → rows = [] (ใช้ได้แค่ดูไฟล์)
  */
-export async function analyzePage(page, OPS) {
+export async function analyzePage(page, OPS, opts = {}) {
   const [ol, tc] = await Promise.all([page.getOperatorList(), page.getTextContent()]);
   const rects = collectRects(ol, OPS);
 
@@ -83,29 +83,58 @@ export async function analyzePage(page, OPS) {
     const w = r.x1 - r.x0, h = r.y1 - r.y0;
     if (h <= 1.6 && w >= 4 && (near(r.x0) || near(r.x1)) && r.x1 > cols[0] && r.x0 < cols[cols.length - 1]) hs.push((r.y0 + r.y1) / 2);
   }
-  const ys = cluster(hs, 1.5).sort((a, b) => b - a);          // บนลงล่าง
-  const rows = [];
+  let ys = cluster(hs, 1.5).sort((a, b) => b - a);            // บนลงล่าง
+  if (opts.dropRowLines && ys.length > 2) ys = [ys[0], ys[ys.length - 1]];   // ทดสอบเท่านั้น: จำลองไฟล์ที่ไม่มีเส้นใต้แต่ละแถว
+  const bands = [];
   for (let i = 0; i + 1 < ys.length; i++) {
     if (ys[i] - ys[i + 1] < 4) continue;                       // เส้นคู่ชิดกัน
-    rows.push({ top: ys[i], bottom: ys[i + 1], parts: cols.slice(0, -1).map(() => []) });
+    bands.push({ top: ys[i], bottom: ys[i + 1], items: [] });
   }
 
   for (const it of tc.items) {
     if (!it.str || !it.str.trim()) continue;
     const x = it.transform[4], y = it.transform[5];
-    const row = rows.find((r) => y < r.top && y > r.bottom);
-    if (!row) continue;
+    if (x < cols[0] - 2 || x > cols[cols.length - 1]) continue;
+    const band = bands.find((r) => y < r.top && y > r.bottom);
+    if (!band) continue;
     let c = 0;
     while (c + 1 < cols.length - 1 && x >= cols[c + 1] - 0.5) c++;
-    if (x < cols[0] - 2 || x > cols[cols.length - 1]) continue;
-    row.parts[c].push({ x, s: it.str });
+    band.items.push({ x, y, c, s: it.str, size: Math.abs(it.transform[3]) || 10 });
   }
+
+  // 1 ช่องตาราง (ระหว่างเส้นแนวนอน 2 เส้น) อาจมีหลายบรรทัด — บางไฟล์ไม่มีเส้นใต้แต่ละแถว ทั้งวันเป็นช่องเดียว
+  //  → แยกเป็นบรรทัดตามตำแหน่งข้อความ (baseline) · บรรทัดที่ช่อง 1–5 ว่าง = ข้อความต่อของบรรทัดก่อนหน้า (ภารกิจเดียวกัน)
   const out = [];
-  for (const r of rows) {
-    const cells = r.parts.map((p) => p.sort((a, b) => a.x - b.x).map((q) => q.s).join("").replace(/\s+/g, " ").trim());
-    const text = cells.filter(Boolean).join(" ");
-    if (!text) continue;                                       // แถวว่างไม่ต้องจำ
-    out.push({ top: r.top, bottom: r.bottom, cells, text, isDate: WEEKDAY.test(normTxt(text)) });
+  const cellsOf = (items) => cols.slice(0, -1).map((_, c) => items.filter((q) => q.c === c).sort((a, b) => a.x - b.x)
+    .map((q) => q.s).join("").replace(/\s+/g, " ").trim());
+  for (const band of bands) {
+    const lines = [];
+    for (const q of [...band.items].sort((a, b) => b.y - a.y)) {
+      const ln = lines[lines.length - 1];
+      if (ln && Math.abs(ln.y - q.y) <= Math.max(2.5, q.size * 0.3)) { ln.items.push(q); ln.size = Math.max(ln.size, q.size); }
+      else lines.push({ y: q.y, size: q.size, items: [q] });
+    }
+    // ขอบบน/ล่างของแต่ละบรรทัด = กึ่งกลางระหว่างบรรทัด (ใต้ตัวอักษรบรรทัดบน ↔ บนตัวอักษรบรรทัดล่าง)
+    const gap = (u, l) => ((u.y - u.size * 0.28) + (l.y + l.size * 0.88)) / 2;
+    lines.forEach((ln, i) => {
+      ln.top = i ? gap(lines[i - 1], ln) : band.top;
+      ln.bottom = i < lines.length - 1 ? gap(ln, lines[i + 1]) : band.bottom;
+      ln.cells = cellsOf(ln.items);
+      ln.text = ln.cells.filter(Boolean).join(" ");
+    });
+    let cur = null;
+    for (const ln of lines) {
+      if (!ln.text) continue;
+      if (WEEKDAY.test(normTxt(ln.text))) { out.push({ top: ln.top, bottom: ln.bottom, cells: ln.cells, text: ln.text, isDate: true }); cur = null; continue; }
+      if (cur && ln.cells.slice(0, 5).every((t) => !t)) {        // ต่อบรรทัดก่อนหน้า
+        cur.cells = cur.cells.map((t, c) => [t, ln.cells[c]].filter(Boolean).join(" "));
+        cur.text = cur.cells.filter(Boolean).join(" ");
+        cur.bottom = ln.bottom;
+        continue;
+      }
+      cur = { top: ln.top, bottom: ln.bottom, cells: ln.cells, text: ln.text, isDate: false };
+      out.push(cur);
+    }
   }
   return { cols, rows: out };
 }
