@@ -136,7 +136,13 @@ function fillCard(ws, [r0, c0], m, draft = false) {
       return;
     }
     const slots = [names[0], names[1], names.slice(2).join(", ")];
-    [2, 4, 6].forEach((c, k) => { at(r, c).value = slots[k] || null; });
+    // ชื่อชิดซ้ายทุกช่อง — แม่แบบตั้งช่องที่ 3 ของแถว FM/RO เป็นกึ่งกลาง (ชื่อคนที่ 3 เลยไม่ตรงกับคนอื่น)
+    [2, 4, 6].forEach((c, k) => {
+      const cell = at(r, c);
+      cell.value = slots[k] || null;
+      for (const x of [cell, at(r, c + 1)])                  // ช่องรวม 2 คอลัมน์ → ตั้งทั้งคู่
+        restyle(x, { alignment: { ...(x.style.alignment || {}), horizontal: "left" } });
+    });
   });
   // POC หลายคณะ → บรรทัดละคน (pocLines) · เกิน 2 บรรทัด → ย่อตัวอักษรให้พอ 2 แถว
   const poc = pocLines(m).map(clean).filter(Boolean);
