@@ -70,13 +70,12 @@ export async function setInQueue(crewId, value) {
 export async function loadHistory(first, last) {
   if (first > last) return { entries: [], missions: [] };
   const [e, m] = await Promise.all([
-    supabase.from("queue_entries").select("crew_member_id,entry_date,code,kind,ac_type")
-      .gte("entry_date", first).lte("entry_date", last),
+    selectEntries(first, last),
     supabase.from("missions")
       .select("id,mission_date,kind,status,route,callsign,mission_name,aircraft(type,tail_number),mission_crew(crew_member_id,position)")
       .gte("mission_date", first).lte("mission_date", last),
   ]);
-  return { entries: e.data || [], missions: m.data || [] };
+  return { entries: e, missions: m.data || [] };
 }
 
 // คิววันหยุด: ใครไม่ว่างในวันนั้น (วันอาจอยู่นอกเดือนที่เปิดดู)
@@ -153,21 +152,29 @@ export async function saveAirfield(name, code) {
 // ---------- ช่องที่พิมพ์แก้เอง ----------
 export async function loadEntries(y, m) {
   const { first, last } = monthRange(y, m);
-  const { data, error } = await supabase.from("queue_entries")
-    .select("crew_member_id,entry_date,code,kind,ac_type")
-    .gte("entry_date", first).lte("entry_date", last);
-  if (error) console.error(error);
-  return data || [];
+  return selectEntries(first, last);
+}
+// no_count (migration_69) = ติ๊ก "ไม่นับคิว" · ยังไม่รัน migration → อ่านแบบเดิม (ทุกช่องนับคิว)
+const ENTRY_COLS = "crew_member_id,entry_date,code,kind,ac_type";
+let hasNoCount = true;
+async function selectEntries(first, last) {
+  const q = (cols) => supabase.from("queue_entries").select(cols).gte("entry_date", first).lte("entry_date", last);
+  let r = hasNoCount ? await q(ENTRY_COLS + ",no_count") : await q(ENTRY_COLS);
+  if (r.error && hasNoCount && /no_count/.test(r.error.message)) { hasNoCount = false; r = await q(ENTRY_COLS); }
+  if (r.error) console.error(r.error);
+  return r.data || [];
 }
 
-export async function saveEntry(crewId, date, { code, kind, ac_type }) {
+export async function saveEntry(crewId, date, { code, kind, ac_type, no_count = false }) {
   const { data: { session } } = await supabase.auth.getSession();
-  const { error } = await supabase.from("queue_entries").upsert({
+  const row = {
     crew_member_id: crewId, entry_date: date,
     code: (code || "").trim().toUpperCase() || null,
     kind, ac_type: ac_type || null,
     updated_by: session?.user?.id, updated_at: new Date().toISOString(),
-  }, { onConflict: "crew_member_id,entry_date" });
+  };
+  if (hasNoCount || no_count) row.no_count = !!no_count;
+  const { error } = await supabase.from("queue_entries").upsert(row, { onConflict: "crew_member_id,entry_date" });
   return error;
 }
 

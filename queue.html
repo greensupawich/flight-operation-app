@@ -73,6 +73,8 @@
         font-family:"IBM Plex Mono",monospace;font-weight:600;font-size:11px;border-bottom:1px solid rgba(0,0,0,.08)}
   .chip:last-child{border-bottom:0}
   .chip.cx{opacity:.45;text-decoration:line-through}      /* ภารกิจที่ยกเลิก */
+  .chip.nc{opacity:.7;outline:2px dashed var(--ink);outline-offset:-2px;
+    background-image:repeating-linear-gradient(135deg,transparent 0 4px,rgba(0,0,0,.3) 4px 6px)}   /* ติ๊กไม่นับคิว */
   td.off .chip{box-shadow:inset 4px 0 0 var(--q-off-strong)}
 
   /* ---- กล่องแก้ช่อง ---- */
@@ -90,6 +92,11 @@
   .ed-ac{font:inherit;font-family:"IBM Plex Mono",monospace;font-weight:700;font-size:12px;border:1px solid var(--line-strong);
          background:var(--surface);border-radius:7px;padding:5px 12px;cursor:pointer}
   .ed-ac.on{background:var(--primary-soft);border-color:var(--primary)}
+  .ed-nc{display:flex;gap:8px;align-items:flex-start;margin-top:12px;padding:8px 9px;border:1px solid var(--line-strong);
+    border-radius:8px;cursor:pointer;font-size:13px;font-weight:600;line-height:1.35}
+  .ed-nc input{width:16px;height:16px;margin:1px 0 0;flex:none;accent-color:var(--primary)}
+  .ed-nc small{display:block;font-weight:400;font-size:11px;color:var(--faint)}
+  .ed-nc:has(input:checked){border-color:var(--primary);background:var(--primary-soft)}
   .ed-actions{display:flex;gap:6px;margin-top:12px}
   .ed-actions .btn{flex:1;justify-content:center}
   .ed-note{font-size:11px;color:var(--faint);margin-top:8px;line-height:1.45}
@@ -335,7 +342,8 @@
        <span><i class="sw" style="background:var(--q-hol)">&nbsp;</i>วันหยุด</span>
        <span><i class="sw" style="background:var(--q-off)">&nbsp;</i>ไม่ว่าง</span>` +
       (planner ? `<span><i class="sw" style="position:relative;background:#fff">&nbsp;<b style="position:absolute;top:0;right:0;border-style:solid;border-width:0 7px 7px 0;border-color:transparent var(--q-ovr) transparent transparent"></b></i>แก้เองทับข้อมูลภารกิจ</span>
-       <span><i class="sw" style="background:#fff;box-shadow:inset 0 0 0 3px #F97316">&nbsp;</i>พิมพ์เอง แต่ไม่ได้อยู่ในภารกิจวันนั้น</span>` : "");
+       <span><i class="sw" style="background:#fff;box-shadow:inset 0 0 0 3px #F97316">&nbsp;</i>พิมพ์เอง แต่ไม่ได้อยู่ในภารกิจวันนั้น</span>
+       <span><i class="sw chip nc" style="display:inline-block;min-height:0;background-color:#fff">&nbsp;</i>ไม่นับคิว</span>` : "");
 
     function setHint() {
       const h = document.getElementById("hint");
@@ -447,7 +455,7 @@
       const ms = mp.missionCell.get(k) || [];
       // stale = พิมพ์เอง แต่วันนั้นมีภารกิจในระบบ และคนนี้ไม่ได้อยู่ในภารกิจใดเลย (ข้อมูลย้อนหลังก่อนมีภารกิจในระบบ → ไม่เตือน)
       if (e) return { manual: true, override: ms.length > 0, missions: ms, stale: !ms.length && !!mp.missionDays?.has(d),
-        items: [{ text: e.code || "", kind: e.kind, ac: e.ac_type || "600",
+        items: [{ text: e.code || "", kind: e.kind, ac: e.ac_type || "600", nocount: !!e.no_count,
                   st: String(e.code || "").trim().toUpperCase() === "ST" || isStby(e.kind) && !e.code }] };
       return { manual: false, override: false, missions: ms,
         items: ms.map(m => {
@@ -460,11 +468,16 @@
         }) };
     }
 
+    // รายการที่ใช้จัดคิว: ตัดที่ยกเลิก · ช่องติ๊ก "ไม่นับคิว" ยังถือว่ามีงานวันนั้น (จัดแล้ว) แต่ไม่นับเป็นเที่ยวบิน/บินล่าสุด
+    function queueItems(crewId, d, mp = maps) {
+      return cellItems(crewId, d, mp).items.filter(it => !it.cancelled).map(it => it.nocount ? { ...it, st: true } : it);
+    }
+
     function cellHTML(crewId, d) {
       const c = cellItems(crewId, d);
       if (!c.items.length) return "";
       return `<div class="chips">${c.items.map(it =>
-        `<span class="chip${it.cancelled ? " cx" : ""}" style="${chipStyle(it.kind, it.ac)}">${esc(it.text)}</span>`).join("")}</div>`;
+        `<span class="chip${it.cancelled ? " cx" : ""}${it.nocount ? " nc" : ""}" style="${chipStyle(it.kind, it.ac)}">${esc(it.text)}</span>`).join("")}</div>`;
     }
 
     function cellClass(crewId, d) {
@@ -481,7 +494,7 @@
     function cellTitle(crewId, d) {
       const k = `${crewId}|${d}`, c = cellItems(crewId, d), parts = [];
       if (maps.offMap.has(k)) parts.push("ไม่ว่าง" + (maps.offMap.get(k) ? ": " + maps.offMap.get(k) : ""));
-      if (c.manual) parts.push(`แก้เอง: ${c.items[0].text || "(สีอย่างเดียว)"} · ${KINDS[c.items[0].kind] || ""} · ATR72-${c.items[0].ac}`);
+      if (c.manual) parts.push(`แก้เอง: ${c.items[0].text || "(สีอย่างเดียว)"} · ${KINDS[c.items[0].kind] || ""} · ATR72-${c.items[0].ac}${c.items[0].nocount ? " · ไม่นับคิว" : ""}`);
       if (c.stale) parts.push("⚠ ไม่ได้อยู่ในภารกิจใดของวันนี้ (อาจเปลี่ยนตัวในภารกิจหลังพิมพ์) — ยังนับเป็นเที่ยวบินในคิว · ถ้าไม่ได้บินจริงให้ลบช่องนี้");
       c.missions.forEach(m => parts.push(`ภารกิจ: ${KINDS[m.kind] || ""} · ${m.callsign || ""} · ${m.route || ""}${m.status === "cancelled" ? " · ยกเลิก (ไม่นับคิว)" : ""}`));
       return parts.join("\n");
@@ -489,7 +502,7 @@
 
     function rowCounts(crewId) {
       let fly = 0, st = 0;
-      dates.forEach(d => cellItems(crewId, d).items.forEach(it => { if (!it.cancelled) it.st ? st++ : fly++; }));
+      dates.forEach(d => cellItems(crewId, d).items.forEach(it => { if (!it.cancelled && !it.nocount) it.st ? st++ : fly++; }));
       return { fly, st };
     }
 
@@ -512,7 +525,7 @@
         ? rankQueue({
             crew: data.crew, monthDates: qDates, target,
             isOff: d => isWeekend(d) || qMaps.holidayMap.has(d) || aheadHol.has(d),
-            itemsFor: (id, d) => cellItems(id, d, qMaps).items.filter(it => !it.cancelled),   // ยกเลิกไม่นับคิว
+            itemsFor: (id, d) => queueItems(id, d, qMaps),   // ยกเลิกไม่นับคิว · ติ๊กไม่นับคิว = ไม่นับเป็นเที่ยว
             isUnavailable: (id, d) => qMaps.offMap.has(`${id}|${d}`),
             historyStart: addDays(target, -120),
             until: countUntil(),                              // ไม่ติ๊ก = นับถึงวันนี้ · ติ๊ก = รวมเที่ยวที่จัดล่วงหน้า
@@ -525,7 +538,7 @@
         ? rankQueue({
             crew: data.crew, monthDates: [...prevRef.dates, ...qDates.filter(d => d < target)], target,
             isOff: d => isWeekend(d) || qMaps.holidayMap.has(d) || aheadHol.has(d) || prevRef.holidays.has(d),
-            itemsFor: (id, d) => cellItems(id, d, qMaps).items.filter(it => !it.cancelled),
+            itemsFor: (id, d) => queueItems(id, d, qMaps),
             isUnavailable: (id, d) => qMaps.offMap.has(`${id}|${d}`),
             historyStart: addDays(target, -120),
             until: countUntil(),                              // ไม่ติ๊ก = นับถึงวันนี้ · ติ๊ก = รวมเที่ยวที่จัดล่วงหน้า
@@ -661,7 +674,7 @@
       entryByKey.forEach((e, k) => {
         any.add(k);
         const st = String(e.code || "").trim().toUpperCase() === "ST" || (isStby(e.kind) && !e.code);
-        if (!st) real.set(k, true);
+        if (!st && !e.no_count) real.set(k, true);                // ติ๊กไม่นับคิว → ไม่นับเป็นเที่ยววันหยุด
       });
       const flownDays = new Map();
       real.forEach((_, k) => {
@@ -990,6 +1003,8 @@
           <button type="button" class="ed-ac" data-ac="600" style="color:var(--q-600)">600 ตัวดำ</button>
           <button type="button" class="ed-ac" data-ac="500" style="color:var(--q-500)">500 ตัวแดง</button>
         </div>
+        <label class="ed-nc"><input type="checkbox" class="ed-nocount"${c.manual && cur?.nocount ? " checked" : ""}>
+          <span>ไม่นับคิว <small>เที่ยวนี้ยังแสดงในตาราง แต่ไม่นับเป็นเที่ยวบินในคิว</small></span></label>
         <div class="ed-actions">
           <button class="btn sm primary" data-act="save">บันทึก ⏎</button>
           <button class="btn sm" data-act="clear" style="color:var(--crit)" ${c.manual ? "" : "disabled"}>ลบข้อมูล</button>
@@ -1010,6 +1025,7 @@
       paintBtns();
       ed.querySelectorAll(".ed-kind").forEach(b => b.addEventListener("click", () => { kind = b.dataset.kind; paintBtns(); input.focus(); }));
       ed.querySelectorAll(".ed-ac").forEach(b => b.addEventListener("click", () => { ac = b.dataset.ac; paintBtns(); input.focus(); }));
+      ed.querySelector(".ed-nocount").addEventListener("change", () => input.focus());   // ติ๊กแล้วกด Enter บันทึกต่อได้
 
       // วางกล่องใต้ช่อง (ไม่ให้ล้นจอ)
       const r = td.getBoundingClientRect();
@@ -1028,13 +1044,14 @@
       const save = async (moveDown) => {
         lastKind = kind; lastAc = ac;
         const code = input.value.trim().toUpperCase();
+        const no_count = ed.querySelector(".ed-nocount").checked;
         // อัปเดตบนจอทันที แล้วค่อยบันทึก
         data.entries = data.entries.filter(e => !(e.crew_member_id === target.crew && e.entry_date === target.date));
-        data.entries.push({ crew_member_id: target.crew, entry_date: target.date, code: code || null, kind, ac_type: ac });
+        data.entries.push({ crew_member_id: target.crew, entry_date: target.date, code: code || null, kind, ac_type: ac, no_count });
         closeEditor(); refreshCell(target.crew, target.date);
         if (moveDown) moveSel(1, 0);
-        const err = await saveEntry(target.crew, target.date, { code, kind, ac_type: ac });
-        if (err) { alert("บันทึกไม่สำเร็จ: " + err.message); load(); }
+        const err = await saveEntry(target.crew, target.date, { code, kind, ac_type: ac, no_count });
+        if (err) { alert("บันทึกไม่สำเร็จ: " + err.message + (/no_count/.test(err.message) ? "\n(ยังไม่ได้รัน migration_69_queue_no_count.sql)" : "")); load(); }
       };
       ed.querySelector('[data-act="save"]').addEventListener("click", () => save(false));
       ed.querySelector('[data-act="cancel"]').addEventListener("click", () => { closeEditor(); });
