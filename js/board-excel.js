@@ -55,20 +55,29 @@ function namesBy(crew, role) {
 
 // ป้ายตำแหน่ง 8 แถว: มาตรฐาน IP…AH · ตำแหน่งพิเศษ (ผอ.เดินทาง / AC / นบ.ราชฯ / ตห.) ที่มีคน → แทรกตามลำดับ ROLE_ORDER
 //  แทนแถวมาตรฐานที่ว่าง (เหมือนกระดานจริง) · ยังไม่พอ → รวมชื่อที่เกินไว้แถวสุดท้ายแบบ "ตำแหน่ง: ชื่อ"
-function crewLayout(crew) {
+//  split (ไม่ใช่ Draft): ตำแหน่งเดียวกันเกิน 3 คน → คนที่ 4 ขึ้นไปลงแถวใหม่ข้างล่าง (ป้ายว่าง) แถวละ 3 คน — ไม่รวม 2 ชื่อในช่องเดียว
+const SLOTS = 3, FULL_ROW = ["ผอ.เดินทาง", "AC"];                 // ผอ.เดินทาง / AC ใช้เต็มแถวอยู่แล้ว
+function crewLayout(crew, { split = true } = {}) {
   const by = Object.fromEntries(ROLE_ORDER.map((r) => [r, namesBy(crew, r)]));
   let rows = ROLE_ORDER.flatMap((r) => {
     if (!by[r].length && hidePilotRow(r, crew)) return [];       // มี นบ.ราชฯ → ตัดแถว IP/P/CP ที่ว่าง (เหมือนหน้าเว็บ)
-    if (ONE_PER_ROW.includes(r)) return by[r].map((n) => ({ role: r, names: [n] }));
-    return BASE_ROLES.includes(r) || (EXTRA_ROLES.includes(r) && by[r].length) ? [{ role: r, names: by[r] }] : [];
+    if (ONE_PER_ROW.includes(r)) return by[r].map((n) => ({ role: r, of: r, names: [n] }));
+    if (!(BASE_ROLES.includes(r) || (EXTRA_ROLES.includes(r) && by[r].length))) return [];
+    const names = by[r];
+    if (!split || FULL_ROW.includes(r) || names.length <= SLOTS) return [{ role: r, of: r, names }];
+    const out = [];
+    for (let i = 0; i < names.length; i += SLOTS) out.push({ role: i ? null : r, of: r, names: names.slice(i, i + SLOTS) });
+    return out;
   });
   for (const drop of ["P", "N", "AH", "RO", "LM", "FM", "CP", "IP"]) {
     if (rows.length <= CREW_ROWS) break;
     if (!by[drop].length) rows = rows.filter((x) => x.role !== drop);
   }
+  // แถวต่อ (คนที่ 4+) ทำให้ตำแหน่งที่มีคนไม่มีที่ลง → ไม่แยกแถว (รวมชื่อที่เกินไว้ช่องที่ 3 แบบเดิม) ให้ทุกตำแหน่งยังมีแถวของตัวเอง
+  if (rows.length > CREW_ROWS && split && rows.some((x) => !x.role && x.names.length)) return crewLayout(crew, { split: false });
   if (rows.length > CREW_ROWS) {
     const keep = rows.slice(0, CREW_ROWS), last = keep[CREW_ROWS - 1];
-    last.names = [...last.names, ...rows.slice(CREW_ROWS).flatMap((x) => x.names.map((n) => `${x.role}: ${n}`))];
+    last.names = [...last.names, ...rows.slice(CREW_ROWS).flatMap((x) => x.names.map((n) => (x.of === last.of ? n : `${x.of}: ${n}`)))];
     rows = keep;
   }
   while (rows.length < CREW_ROWS) rows.push({ role: null, names: [] });   // แถวที่เหลือ → ว่าง (ไม่ให้ป้ายในแม่แบบค้าง)
@@ -125,7 +134,7 @@ function fillCard(ws, [r0, c0], m, draft = false) {
     ? [{ position: "ผอ.เดินทาง", crew_name: fmtPhonesIn(clean(m.travel_director)), sort_order: -1 }, ...(m.mission_crew || [])]
     : (m.mission_crew || []);
   const rng = (r1, c1, r2, c2) => `${at(r1, c1).address}:${at(r2, c2).address}`;
-  crewLayout(crewRows).forEach(({ role, names }, i) => {
+  crewLayout(crewRows, { split: !draft }).forEach(({ role, names }, i) => {
     const r = 9 + i;
     if (draft && role !== "ผอ.เดินทาง") names = [];              // ผอ.เดินทาง ไม่ใช่ลูกเรือ → คงไว้
     at(r, 1).value = role;
