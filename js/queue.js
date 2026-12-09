@@ -154,18 +154,26 @@ export async function loadEntries(y, m) {
   const { first, last } = monthRange(y, m);
   return selectEntries(first, last);
 }
-// no_count (migration_69) = ติ๊ก "ไม่นับคิว" · ยังไม่รัน migration → อ่านแบบเดิม (ทุกช่องนับคิว)
+// no_count (migration_69) = ติ๊ก "ไม่นับคิว" · mission_id (migration_70) = แก้แทนเที่ยวไหน (คนเดียวหลายเที่ยวในวันเดียว)
+//  ยังไม่รัน migration → อ่านเท่าที่มี (ทำงานแบบเดิม)
 const ENTRY_COLS = "crew_member_id,entry_date,code,kind,ac_type";
-let hasNoCount = true;
+let hasNoCount = true, hasMid = true;
 async function selectEntries(first, last) {
-  const q = (cols) => supabase.from("queue_entries").select(cols).gte("entry_date", first).lte("entry_date", last);
-  let r = hasNoCount ? await q(ENTRY_COLS + ",no_count") : await q(ENTRY_COLS);
-  if (r.error && hasNoCount && /no_count/.test(r.error.message)) { hasNoCount = false; r = await q(ENTRY_COLS); }
+  const q = () => supabase.from("queue_entries")
+    .select(ENTRY_COLS + (hasNoCount ? ",no_count" : "") + (hasMid ? ",mission_id" : ""))
+    .gte("entry_date", first).lte("entry_date", last);
+  let r = await q();
+  for (let i = 0; i < 2 && r.error; i++) {
+    if (hasMid && /mission_id/.test(r.error.message)) hasMid = false;
+    else if (hasNoCount && /no_count/.test(r.error.message)) hasNoCount = false;
+    else break;
+    r = await q();
+  }
   if (r.error) console.error(r.error);
   return r.data || [];
 }
 
-export async function saveEntry(crewId, date, { code, kind, ac_type, no_count = false }) {
+export async function saveEntry(crewId, date, { code, kind, ac_type, no_count = false, mission_id = null }) {
   const { data: { session } } = await supabase.auth.getSession();
   const row = {
     crew_member_id: crewId, entry_date: date,
@@ -174,12 +182,17 @@ export async function saveEntry(crewId, date, { code, kind, ac_type, no_count = 
     updated_by: session?.user?.id, updated_at: new Date().toISOString(),
   };
   if (hasNoCount || no_count) row.no_count = !!no_count;
-  const { error } = await supabase.from("queue_entries").upsert(row, { onConflict: "crew_member_id,entry_date" });
+  if (hasMid || mission_id) row.mission_id = mission_id || null;
+  const { error } = await supabase.from("queue_entries")
+    .upsert(row, { onConflict: "crew_member_id" + ",entry_date" + ("mission_id" in row ? ",mission_id" : "") });
   return error;
 }
 
-export async function deleteEntry(crewId, date) {
-  const { error } = await supabase.from("queue_entries")
-    .delete().eq("crew_member_id", crewId).eq("entry_date", date);
+// mission_id: ไม่ส่ง = ลบทุกรายการของช่อง · null = รายการที่ไม่ผูกเที่ยว · id = รายการของเที่ยวนั้น
+export async function deleteEntry(crewId, date, mission_id) {
+  let q = supabase.from("queue_entries").delete().eq("crew_member_id", crewId).eq("entry_date", date);
+  if (mission_id === null) q = q.is("mission_id", null);
+  else if (mission_id !== undefined) q = q.eq("mission_id", mission_id);
+  const { error } = await q;
   return error;
 }

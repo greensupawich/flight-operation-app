@@ -92,6 +92,14 @@
   .ed-ac{font:inherit;font-family:"IBM Plex Mono",monospace;font-weight:700;font-size:12px;border:1px solid var(--line-strong);
          background:var(--surface);border-radius:7px;padding:5px 12px;cursor:pointer}
   .ed-ac.on{background:var(--primary-soft);border-color:var(--primary)}
+  .ed-flights{display:flex;flex-wrap:wrap;gap:5px;margin:6px 0 9px}
+  .ed-fl{font:inherit;display:flex;flex-direction:column;align-items:center;gap:2px;padding:4px;border:2px solid var(--line-strong);
+    border-radius:8px;background:var(--surface-2,transparent);cursor:pointer;min-width:58px}
+  .ed-fl .sw{display:block;width:100%;font-family:"IBM Plex Mono",monospace;font-weight:700;font-size:12px;padding:2px 6px;border-radius:4px;text-align:center}
+  .ed-fl small{font-size:10px;color:var(--muted);font-family:"IBM Plex Mono",monospace}
+  .ed-fl.on{border-color:var(--primary);outline:2px solid var(--primary);outline-offset:1px}
+  .ed-fl.nc .sw{outline:2px dashed var(--ink);outline-offset:-2px;opacity:.7}
+  .ed-fl.cx .sw{opacity:.45;text-decoration:line-through}
   .ed-nc{display:flex;gap:8px;align-items:flex-start;margin-top:12px;padding:8px 9px;border:1px solid var(--line-strong);
     border-radius:8px;cursor:pointer;font-size:13px;font-weight:600;line-height:1.35}
   .ed-nc input{width:16px;height:16px;margin:1px 0 0;flex:none;accent-color:var(--primary)}
@@ -426,7 +434,11 @@
     let maps = {};
     function buildMaps(src = data, ym = dates[0]?.slice(0, 7)) {
       const codeMap = new Map(src.airfields.map(a => [a.name, a.code]));
-      const entryMap = new Map([...(src.hist?.entries || []), ...src.entries].map(e => [`${e.crew_member_id}|${e.entry_date}`, e]));
+      // "crew|date" → รายการแก้เอง (ได้หลายรายการ: แยกตามเที่ยว mission_id) · รายการซ้ำ คน/วัน/เที่ยว เดียวกัน → อันหลังชนะ
+      const byFlight = new Map([...(src.hist?.entries || []), ...src.entries]
+        .map(e => [`${e.crew_member_id}|${e.entry_date}|${e.mission_id || ""}`, e]));
+      const entryMap = new Map();
+      byFlight.forEach(e => { const k = `${e.crew_member_id}|${e.entry_date}`; (entryMap.get(k) || entryMap.set(k, []).get(k)).push(e); });
       const offMap = new Map(src.unavailable.map(u => [`${u.crew_member_id}|${u.off_date}`, u.note || ""]));
       const holidayMap = new Map(src.holidays.map(h => [h.holiday_date, h.name || "วันหยุด"]));
       const missionCell = new Map(), seen = new Set();
@@ -448,24 +460,43 @@
       return { codeMap, entryMap, offMap, holidayMap, missionCell, missingCodes, missionDays };
     }
 
-    // ช่องที่พิมพ์เอง > ข้อมูลจากภารกิจ
+    // ช่องที่พิมพ์เอง > ข้อมูลจากภารกิจ — แยกทีละเที่ยว (migration_70)
+    //  • รายการที่มี mission_id ของเที่ยวในช่อง → แสดงแทนเที่ยวนั้นเที่ยวเดียว
+    //  • รายการแบบเดิม (mission_id ว่าง) + มีภารกิจ → ผูกกับเที่ยวที่ชนิดตรงกัน (ไม่ตรง → เที่ยวแรก) ที่ยังไม่มีรายการของตัวเอง
+    //  • ที่เหลือ (วันไม่มีภารกิจ / เที่ยวที่ผูกไว้ไม่มีคนนี้แล้ว) → แสดงเป็นช่องพิมพ์เอง
+    const missionOrder = (a, b) => (isStby(a.kind) - isStby(b.kind)) || String(a.callsign || "").localeCompare(String(b.callsign || "")) || String(a.id).localeCompare(String(b.id));
     function cellItems(crewId, d, mp = maps) {
       const k = `${crewId}|${d}`;
-      const e = mp.entryMap.get(k);
-      const ms = mp.missionCell.get(k) || [];
-      // stale = พิมพ์เอง แต่วันนั้นมีภารกิจในระบบ และคนนี้ไม่ได้อยู่ในภารกิจใดเลย (ข้อมูลย้อนหลังก่อนมีภารกิจในระบบ → ไม่เตือน)
-      if (e) return { manual: true, override: ms.length > 0, missions: ms, stale: !ms.length && !!mp.missionDays?.has(d),
-        items: [{ text: e.code || "", kind: e.kind, ac: e.ac_type || "600", nocount: !!e.no_count,
-                  st: String(e.code || "").trim().toUpperCase() === "ST" || isStby(e.kind) && !e.code }] };
-      return { manual: false, override: false, missions: ms,
-        items: ms.map(m => {
+      const es = mp.entryMap.get(k) || [];
+      const ms = [...(mp.missionCell.get(k) || [])].sort(missionOrder);
+      const own = new Map(), rest = [];
+      es.forEach(e => (e.mission_id && ms.some(m => m.id === e.mission_id) ? own.set(e.mission_id, e) : rest.push(e)));
+      const legacy = rest.find(e => !e.mission_id);
+      if (legacy) {
+        const free = ms.filter(m => !own.has(m.id));
+        const m = free.find(x => x.kind === legacy.kind) || free[0];
+        if (m) { own.set(m.id, { ...legacy, attached: true }); rest.splice(rest.indexOf(legacy), 1); }
+      }
+      const manualItem = (e, m) => ({ text: e.code || "", kind: e.kind, ac: e.ac_type || "600", nocount: !!e.no_count,
+        st: String(e.code || "").trim().toUpperCase() === "ST" || isStby(e.kind) && !e.code,
+        entry: e, mission: m || null, mid: m ? m.id : (e.mission_id || null),
+        tip: m ? `${KINDS[m.kind] || ""} · ${m.callsign || ""} · ${m.route || ""}` : "" });
+      const items = [
+        ...ms.map(m => {
+          if (own.has(m.id)) return manualItem(own.get(m.id), m);
           const p = secondPoint(m.route);
           return { text: isStby(m.kind) ? "ST" : (mp.codeMap.get(p) || ""),   // ไม่มีรหัส → แสดงแต่สี
                    kind: m.kind, ac: /500/.test(m.aircraft?.type || "") ? "500" : "600",
                    st: isStby(m.kind),
                    cancelled: m.status === "cancelled",          // ยกเลิก → แสดงจาง ไม่นับคิว
+                   entry: null, mission: m, mid: m.id,
                    tip: `${KINDS[m.kind] || ""} · ${m.callsign || ""} · ${m.route || ""}` };
-        }) };
+        }),
+        ...rest.map(e => manualItem(e, null)),
+      ];
+      // stale = พิมพ์เอง แต่ไม่ได้ผูกกับเที่ยวไหนของคนนี้ ทั้งที่วันนั้นมีภารกิจในระบบ (ข้อมูลย้อนหลังก่อนมีภารกิจในระบบ → ไม่เตือน)
+      return { manual: es.length > 0, override: own.size > 0, missions: ms, items, leftovers: rest,
+               stale: rest.length > 0 && !!mp.missionDays?.has(d) };
     }
 
     // รายการที่ใช้จัดคิว: ตัดที่ยกเลิก · ช่องติ๊ก "ไม่นับคิว" ยังถือว่ามีงานวันนั้น (จัดแล้ว) แต่ไม่นับเป็นเที่ยวบิน/บินล่าสุด
@@ -494,7 +525,7 @@
     function cellTitle(crewId, d) {
       const k = `${crewId}|${d}`, c = cellItems(crewId, d), parts = [];
       if (maps.offMap.has(k)) parts.push("ไม่ว่าง" + (maps.offMap.get(k) ? ": " + maps.offMap.get(k) : ""));
-      if (c.manual) parts.push(`แก้เอง: ${c.items[0].text || "(สีอย่างเดียว)"} · ${KINDS[c.items[0].kind] || ""} · ATR72-${c.items[0].ac}${c.items[0].nocount ? " · ไม่นับคิว" : ""}`);
+      c.items.filter(it => it.entry).forEach(it => parts.push(`แก้เอง: ${it.text || "(สีอย่างเดียว)"} · ${KINDS[it.kind] || ""} · ATR72-${it.ac}${it.nocount ? " · ไม่นับคิว" : ""}${it.mission ? ` (แทนเที่ยว ${it.mission.callsign || KINDS[it.mission.kind] || ""})` : ""}`));
       if (c.stale) parts.push("⚠ ไม่ได้อยู่ในภารกิจใดของวันนี้ (อาจเปลี่ยนตัวในภารกิจหลังพิมพ์) — ยังนับเป็นเที่ยวบินในคิว · ถ้าไม่ได้บินจริงให้ลบช่องนี้");
       c.missions.forEach(m => parts.push(`ภารกิจ: ${KINDS[m.kind] || ""} · ${m.callsign || ""} · ${m.route || ""}${m.status === "cancelled" ? " · ยกเลิก (ไม่นับคิว)" : ""}`));
       return parts.join("\n");
@@ -661,20 +692,15 @@
       // ช่องที่แก้ในเดือนที่เปิดอยู่ใช้ data.entries (อัปเดตทันทีเมื่อพิมพ์/ลบ) แทนข้อมูลที่โหลดไว้
       const ym = dates[0]?.slice(0, 7);
       const entries = [...hist.entries.filter(e => e.entry_date.slice(0, 7) !== ym), ...data.entries];
-      const entryByKey = new Map(entries.map(e => [`${e.crew_member_id}|${e.entry_date}`, e]));
+      // ใช้กติกาเดียวกับตาราง (cellItems): แก้เองทีละเที่ยว · ยกเลิก/ติ๊กไม่นับคิว ไม่นับเป็นเที่ยว
+      const hm = buildMaps({ entries, missions: hist.missions, airfields: data.airfields, unavailable: [], holidays: [] }, null);
       const real = new Map();          // "crew|date" → มีเที่ยวจริง
       const any = new Set();           // "crew|date" → มีรายการ (รวม ST) ไม่นับที่ยกเลิก
-      hist.missions.forEach(ms => (ms.mission_crew || []).forEach(mc => {
-        if (!mc.crew_member_id || !PILOT_POSITIONS.includes(String(mc.position || "").trim().toUpperCase())) return;
-        const k = `${mc.crew_member_id}|${ms.mission_date}`;
-        if (entryByKey.has(k) || ms.status === "cancelled") return;
+      new Set([...hm.missionCell.keys(), ...hm.entryMap.keys()]).forEach(k => {
+        const [id, d] = k.split("|"), its = queueItems(id, d, hm);
+        if (!its.length) return;
         any.add(k);
-        if (!isStby(ms.kind)) real.set(k, true);
-      }));
-      entryByKey.forEach((e, k) => {
-        any.add(k);
-        const st = String(e.code || "").trim().toUpperCase() === "ST" || (isStby(e.kind) && !e.code);
-        if (!st && !e.no_count) real.set(k, true);                // ติ๊กไม่นับคิว → ไม่นับเป็นเที่ยววันหยุด
+        if (its.some(it => !it.st)) real.set(k, true);
       });
       const flownDays = new Map();
       real.forEach((_, k) => {
@@ -941,8 +967,8 @@
       box.hidden = !list.length;
       if (!list.length) { box.innerHTML = ""; return; }
       box.innerHTML = `⚠ <b>ช่องที่พิมพ์เอง แต่คนนั้นไม่ได้อยู่ในภารกิจของวันนั้น ${list.length} ช่อง</b> (อาจเปลี่ยนตัวในภารกิจหลังพิมพ์ · ยังนับเป็นเที่ยวบินในคิว) — กดเพื่อไปที่ช่อง ถ้าไม่ได้บินจริงกด <kbd>Delete</kbd> ลบ:`
-        + list.map(({ p, d }) => { const e = maps.entryMap.get(`${p.id}|${d}`);
-            return ` <button type="button" class="btn sm ghost" data-stale="${p.id}|${d}">${esc(p.full_name)} ${esc(thaiShort(d))}${e?.code ? ` (${esc(e.code)})` : ""}</button>`; }).join("");
+        + list.map(({ p, d }) => { const codes = cellItems(p.id, d).leftovers.map(e => e.code).filter(Boolean).join(", ");
+            return ` <button type="button" class="btn sm ghost" data-stale="${p.id}|${d}">${esc(p.full_name)} ${esc(thaiShort(d))}${codes ? ` (${esc(codes)})` : ""}</button>`; }).join("");
     }
     document.getElementById("staleNote").addEventListener("click", (e) => {
       const b = e.target.closest("[data-stale]"); if (!b) return;
@@ -980,15 +1006,21 @@
       const td = tdOf(sel); if (!td) return;
       const crew = data.crew.find(c => c.id === sel.crew);
       const c = cellItems(sel.crew, sel.date);
-      const cur = c.items[0];
+      const items = c.items;                       // หลายเที่ยวในวันเดียว → เลือกแก้ทีละเที่ยว
+      let idx = 0, cur = items[0];
       let kind = cur ? cur.kind : lastKind;
       let ac = cur ? cur.ac : lastAc;
       const [yy, mm, dd] = sel.date.split("-").map(Number);
+      const flightLabel = (it) => it.text || KIND_SHORT[it.kind] || "";
 
       ed = document.createElement("div");
       ed.className = "ed";
       ed.innerHTML = `
         <div class="ed-top"><b>${esc(crew.full_name)}</b> · ${dd} ${TH_MONTH[mm - 1]} ${yy + 543}</div>
+        ${items.length > 1 ? `<div class="ed-lbl" style="margin-top:0">${items.length} เที่ยวในวันนี้ — เลือกเที่ยวที่จะแก้</div>
+        <div class="ed-flights">${items.map((it, n) => `<button type="button" class="ed-fl${it.nocount ? " nc" : ""}${it.cancelled ? " cx" : ""}" data-i="${n}"
+            title="${esc(it.tip || "พิมพ์เอง")}"><span class="sw" style="${chipStyle(it.kind, it.ac)}">${esc(flightLabel(it)) || "&nbsp;"}</span>
+            <small>${esc(it.mission?.callsign || (it.mission ? KINDS[it.mission.kind] || "" : "พิมพ์เอง"))}</small></button>`).join("")}</div>` : ""}
         <input class="ed-code" maxlength="10" list="edCodes" autocomplete="off"
                placeholder="รหัส เช่น CNX / ST (เว้นว่าง = สีอย่างเดียว)">
         <datalist id="edCodes">${[...new Set(["ST", ...data.airfields.map(a => a.code), ...data.entries.map(e => e.code).filter(Boolean)])]
@@ -1003,29 +1035,44 @@
           <button type="button" class="ed-ac" data-ac="600" style="color:var(--q-600)">600 ตัวดำ</button>
           <button type="button" class="ed-ac" data-ac="500" style="color:var(--q-500)">500 ตัวแดง</button>
         </div>
-        <label class="ed-nc"><input type="checkbox" class="ed-nocount"${c.manual && cur?.nocount ? " checked" : ""}>
+        <label class="ed-nc"><input type="checkbox" class="ed-nocount">
           <span>ไม่นับคิว <small>เที่ยวนี้ยังแสดงในตาราง แต่ไม่นับเป็นเที่ยวบินในคิว</small></span></label>
         <div class="ed-actions">
           <button class="btn sm primary" data-act="save">บันทึก ⏎</button>
-          <button class="btn sm" data-act="clear" style="color:var(--crit)" ${c.manual ? "" : "disabled"}>ลบข้อมูล</button>
+          <button class="btn sm" data-act="clear" style="color:var(--crit)">ลบข้อมูล</button>
           <button class="btn sm ghost" data-act="cancel">ยกเลิก</button>
         </div>
-        ${c.override || (!c.manual && c.missions.length)
-          ? `<div class="ed-note">ช่องนี้มีข้อมูลจากภารกิจ — ที่บันทึกตรงนี้จะแสดงแทนในคิวบินเท่านั้น ข้อมูลภารกิจไม่เปลี่ยน · กด "ลบข้อมูล" เพื่อกลับไปแสดงตามภารกิจ</div>` : ""}`;
+        <div class="ed-note"></div>`;
       document.body.appendChild(ed);
 
       const input = ed.querySelector(".ed-code");
-      input.value = initialText !== undefined ? initialText : (cur && c.manual ? cur.text : (cur ? cur.text : ""));
+      const ncBox = ed.querySelector(".ed-nocount");
+      const clearBtn = ed.querySelector('[data-act="clear"]');
+      const note = ed.querySelector(".ed-note");
       const paintBtns = () => {
         ed.querySelectorAll(".ed-kind").forEach(b => b.classList.toggle("on", b.dataset.kind === kind));
         ed.querySelectorAll(".ed-ac").forEach(b => b.classList.toggle("on", b.dataset.ac === ac));
         input.style.background = KIND_COLORS[kind].bg;
         input.style.color = textColor(kind, ac);
       };
-      paintBtns();
+      // โหลดค่าของเที่ยวที่เลือกลงกล่อง
+      const pick = (n, text) => {
+        idx = n; cur = items[n];
+        kind = cur ? cur.kind : lastKind; ac = cur ? cur.ac : lastAc;
+        input.value = text !== undefined ? text : (cur ? cur.text : "");
+        ncBox.checked = !!cur?.nocount;
+        clearBtn.disabled = !cur?.entry;
+        ed.querySelectorAll(".ed-fl").forEach(b => b.classList.toggle("on", Number(b.dataset.i) === n));
+        note.hidden = !cur?.mission;
+        if (cur?.mission) note.textContent = (items.length > 1 ? `เที่ยวนี้ (${cur.mission.callsign || KINDS[cur.mission.kind] || ""}) มาจากภารกิจ — ที่บันทึกจะแสดงแทนเฉพาะเที่ยวนี้` : "ช่องนี้มีข้อมูลจากภารกิจ — ที่บันทึกตรงนี้จะแสดงแทน")
+          + `ในคิวบินเท่านั้น ข้อมูลภารกิจไม่เปลี่ยน · กด "ลบข้อมูล" เพื่อกลับไปแสดงตามภารกิจ`;
+        paintBtns();
+      };
+      pick(0, initialText);
+      ed.querySelectorAll(".ed-fl").forEach(b => b.addEventListener("click", () => { pick(Number(b.dataset.i)); input.focus(); input.select(); }));
       ed.querySelectorAll(".ed-kind").forEach(b => b.addEventListener("click", () => { kind = b.dataset.kind; paintBtns(); input.focus(); }));
       ed.querySelectorAll(".ed-ac").forEach(b => b.addEventListener("click", () => { ac = b.dataset.ac; paintBtns(); input.focus(); }));
-      ed.querySelector(".ed-nocount").addEventListener("change", () => input.focus());   // ติ๊กแล้วกด Enter บันทึกต่อได้
+      ncBox.addEventListener("change", () => input.focus());   // ติ๊กแล้วกด Enter บันทึกต่อได้
 
       // วางกล่องใต้ช่อง (ไม่ให้ล้นจอ)
       const r = td.getBoundingClientRect();
@@ -1041,21 +1088,33 @@
       if (initialText !== undefined) input.setSelectionRange(input.value.length, input.value.length); else input.select();
 
       const target = { ...sel };
+      const sameCell = (e) => e.crew_member_id === target.crew && e.entry_date === target.date;
       const save = async (moveDown) => {
         lastKind = kind; lastAc = ac;
         const code = input.value.trim().toUpperCase();
-        const no_count = ed.querySelector(".ed-nocount").checked;
+        const no_count = ncBox.checked;
+        const mission_id = cur ? cur.mid : null;                 // แก้แทนเที่ยวไหน (null = ช่องพิมพ์เอง)
+        const legacy = cur?.entry?.attached ? cur.entry : null;  // รายการแบบเดิม (ไม่ผูกเที่ยว) → ย้ายมาผูกเที่ยวนี้
         // อัปเดตบนจอทันที แล้วค่อยบันทึก
-        data.entries = data.entries.filter(e => !(e.crew_member_id === target.crew && e.entry_date === target.date));
-        data.entries.push({ crew_member_id: target.crew, entry_date: target.date, code: code || null, kind, ac_type: ac, no_count });
+        data.entries = data.entries.filter(e => !(sameCell(e) && ((e.mission_id || null) === mission_id || (legacy && !e.mission_id))));
+        data.entries.push({ crew_member_id: target.crew, entry_date: target.date, code: code || null, kind, ac_type: ac, no_count, mission_id });
         closeEditor(); refreshCell(target.crew, target.date);
         if (moveDown) moveSel(1, 0);
-        const err = await saveEntry(target.crew, target.date, { code, kind, ac_type: ac, no_count });
-        if (err) { alert("บันทึกไม่สำเร็จ: " + err.message + (/no_count/.test(err.message) ? "\n(ยังไม่ได้รัน migration_69_queue_no_count.sql)" : "")); load(); }
+        let err = await saveEntry(target.crew, target.date, { code, kind, ac_type: ac, no_count, mission_id });
+        if (!err && legacy && mission_id) err = await deleteEntry(target.crew, target.date, null);
+        if (err) { alert("บันทึกไม่สำเร็จ: " + err.message + (/no_count|mission_id|on conflict/i.test(err.message) ? "\n(ยังไม่ได้รัน migration_69 / migration_70)" : "")); load(); }
+      };
+      const clearOne = async () => {
+        const e = cur?.entry; closeEditor(); if (!e) return;
+        const mid = e.mission_id || null;
+        data.entries = data.entries.filter(x => !(sameCell(x) && (x.mission_id || null) === mid));
+        refreshCell(target.crew, target.date);
+        const err = await deleteEntry(target.crew, target.date, mid);
+        if (err) { alert("ลบไม่สำเร็จ: " + err.message); load(); }
       };
       ed.querySelector('[data-act="save"]').addEventListener("click", () => save(false));
       ed.querySelector('[data-act="cancel"]').addEventListener("click", () => { closeEditor(); });
-      ed.querySelector('[data-act="clear"]').addEventListener("click", () => { closeEditor(); clearCell(target); });
+      clearBtn.addEventListener("click", clearOne);
       input.addEventListener("keydown", (e) => {
         if (e.key === "Enter") { e.preventDefault(); save(true); }
         if (e.key === "Escape") { e.preventDefault(); closeEditor(); }
@@ -1063,6 +1122,7 @@
       });
     }
 
+    // Delete ที่ช่อง = ลบรายการแก้เองทั้งหมดของช่อง (ทุกเที่ยว) → กลับไปแสดงตามภารกิจ
     async function clearCell(target) {
       if (!maps.entryMap.has(`${target.crew}|${target.date}`)) return;
       data.entries = data.entries.filter(e => !(e.crew_member_id === target.crew && e.entry_date === target.date));
