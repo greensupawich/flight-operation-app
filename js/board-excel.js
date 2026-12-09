@@ -57,7 +57,7 @@ function namesBy(crew, role) {
 //  แทนแถวมาตรฐานที่ว่าง (เหมือนกระดานจริง) · ยังไม่พอ → รวมชื่อที่เกินไว้แถวสุดท้ายแบบ "ตำแหน่ง: ชื่อ"
 //  split (ไม่ใช่ Draft): ตำแหน่งเดียวกันเกิน 3 คน → คนที่ 4 ขึ้นไปลงแถวใหม่ข้างล่าง (ป้ายว่าง) แถวละ 3 คน — ไม่รวม 2 ชื่อในช่องเดียว
 const SLOTS = 3, FULL_ROW = ["ผอ.เดินทาง", "AC"];                 // ผอ.เดินทาง / AC ใช้เต็มแถวอยู่แล้ว
-function crewLayout(crew, { split = true } = {}) {
+function crewLayout(crew, { split = true, rows: N = CREW_ROWS } = {}) {
   const by = Object.fromEntries(ROLE_ORDER.map((r) => [r, namesBy(crew, r)]));
   let rows = ROLE_ORDER.flatMap((r) => {
     if (!by[r].length && hidePilotRow(r, crew)) return [];       // มี นบ.ราชฯ → ตัดแถว IP/P/CP ที่ว่าง (เหมือนหน้าเว็บ)
@@ -70,17 +70,24 @@ function crewLayout(crew, { split = true } = {}) {
     return out;
   });
   for (const drop of ["P", "N", "AH", "RO", "LM", "FM", "CP", "IP"]) {
-    if (rows.length <= CREW_ROWS) break;
+    if (rows.length <= N) break;
     if (!by[drop].length) rows = rows.filter((x) => x.role !== drop);
   }
   // แถวต่อ (คนที่ 4+) ทำให้ตำแหน่งที่มีคนไม่มีที่ลง → ไม่แยกแถว (รวมชื่อที่เกินไว้ช่องที่ 3 แบบเดิม) ให้ทุกตำแหน่งยังมีแถวของตัวเอง
-  if (rows.length > CREW_ROWS && split && rows.some((x) => !x.role && x.names.length)) return crewLayout(crew, { split: false });
-  if (rows.length > CREW_ROWS) {
-    const keep = rows.slice(0, CREW_ROWS), last = keep[CREW_ROWS - 1];
-    last.names = [...last.names, ...rows.slice(CREW_ROWS).flatMap((x) => x.names.map((n) => (x.of === last.of ? n : `${x.of}: ${n}`)))];
-    rows = keep;
+  if (rows.length > N && split && rows.some((x) => !x.role && x.names.length)) {
+    const r = crewLayout(crew, { split: false, rows: N });
+    r.joined = true;
+    return r;
   }
-  while (rows.length < CREW_ROWS) rows.push({ role: null, names: [] });   // แถวที่เหลือ → ว่าง (ไม่ให้ป้ายในแม่แบบค้าง)
+  let joined = false;
+  if (rows.length > N) {
+    const keep = rows.slice(0, N), last = keep[N - 1];
+    last.names = [...last.names, ...rows.slice(N).flatMap((x) => x.names.map((n) => (x.of === last.of ? n : `${x.of}: ${n}`)))];
+    rows = keep; joined = true;
+  }
+  if (rows.some((x) => !FULL_ROW.includes(x.role) && x.names.length > SLOTS)) joined = true;   // มีช่องที่ 3 รวมหลายชื่อ
+  while (rows.length < N) rows.push({ role: null, names: [] });   // แถวที่เหลือ → ว่าง (ไม่ให้ป้ายในแม่แบบค้าง)
+  rows.joined = joined;
   return rows;
 }
 
@@ -134,7 +141,25 @@ function fillCard(ws, [r0, c0], m, draft = false) {
     ? [{ position: "ผอ.เดินทาง", crew_name: fmtPhonesIn(clean(m.travel_director)), sort_order: -1 }, ...(m.mission_crew || [])]
     : (m.mission_crew || []);
   const rng = (r1, c1, r2, c2) => `${at(r1, c1).address}:${at(r2, c2).address}`;
-  crewLayout(crewRows, { split: !draft }).forEach(({ role, names }, i) => {
+  const poc = pocLines(m).map(clean).filter(Boolean);
+  const doc = clean(m.doc_officer);
+  // 8 แถวไม่พอ (ต้องรวมชื่อในช่องเดียว) + POC บรรทัดเดียว + ไม่มี น.เอกสาร → ยืมแถวที่ 2 ของ POC (แถว 18) เป็นแถวลูกเรือที่ 9
+  let layout = crewLayout(crewRows, { split: !draft });
+  let pocRow = 17;
+  if (!draft && layout.joined && !doc && poc.length <= 1) {
+    const nine = crewLayout(crewRows, { rows: CREW_ROWS + 1 });
+    if (!nine.joined) {
+      layout = nine; pocRow = 18;
+      const clone = (x) => JSON.parse(JSON.stringify(x || {}));
+      const pocStyle = [1, 2, 3, 4, 5, 6, 7].map((c) => clone(at(17, c).style)), pocLabel = at(17, 1).value;
+      ws.unMergeCells(rng(17, 1, 18, 1)); ws.unMergeCells(rng(17, 2, 18, 7));
+      for (let c = 1; c <= 7; c++) { at(17, c).style = clone(at(16, c).style); at(18, c).style = clone(pocStyle[c - 1]); at(17, c).value = null; }
+      [[2, 3], [4, 5], [6, 7]].forEach(([a, b]) => ws.mergeCells(rng(17, a, 17, b)));
+      ws.mergeCells(rng(18, 2, 18, 7));
+      at(18, 1).value = pocLabel;
+    }
+  }
+  layout.forEach(({ role, names }, i) => {
     const r = 9 + i;
     if (draft && role !== "ผอ.เดินทาง") names = [];              // ผอ.เดินทาง ไม่ใช่ลูกเรือ → คงไว้
     at(r, 1).value = role;
@@ -154,10 +179,8 @@ function fillCard(ws, [r0, c0], m, draft = false) {
     });
   });
   // POC หลายคณะ → บรรทัดละคน (pocLines) · เกิน 2 บรรทัด → ย่อตัวอักษรให้พอ 2 แถว
-  const poc = pocLines(m).map(clean).filter(Boolean);
-  const pc = at(17, 2);
+  const pc = at(pocRow, 2);
   pc.value = poc.join("\n") || null;
-  const doc = clean(m.doc_officer);
   if (doc) {
     // มี น.เอกสาร (migration_49) → POCคณะ 1 แถว (17) + น.เอกสาร (18) เหมือนกระดานจริง · POC หลายคณะ → เพิ่มความสูงแถว 17
     ws.unMergeCells(rng(17, 1, 18, 1)); ws.unMergeCells(rng(17, 2, 18, 7));
