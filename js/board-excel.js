@@ -55,7 +55,7 @@ function namesBy(crew, role) {
 
 // ป้ายตำแหน่ง 8 แถว: มาตรฐาน IP…AH · ตำแหน่งพิเศษ (ผอ.เดินทาง / AC / นบ.ราชฯ / ตห.) ที่มีคน → แทรกตามลำดับ ROLE_ORDER
 //  แทนแถวมาตรฐานที่ว่าง (เหมือนกระดานจริง) · ยังไม่พอ → รวมชื่อที่เกินไว้แถวสุดท้ายแบบ "ตำแหน่ง: ชื่อ"
-//  split (ไม่ใช่ Draft): ตำแหน่งเดียวกันเกิน 3 คน → คนที่ 4 ขึ้นไปลงแถวใหม่ข้างล่าง (ป้ายว่าง) แถวละ 3 คน — ไม่รวม 2 ชื่อในช่องเดียว
+//  split (ไม่ใช่ Draft): ตำแหน่งเดียวกันเกิน 3 คน → คนที่ 4 ขึ้นไปลงแถวใหม่ข้างล่าง (ป้ายตำแหน่งเดิม) แถวละ 3 คน — ไม่รวม 2 ชื่อในช่องเดียว
 const SLOTS = 3, FULL_ROW = ["ผอ.เดินทาง", "AC"];                 // ผอ.เดินทาง / AC ใช้เต็มแถวอยู่แล้ว
 function crewLayout(crew, { split = true, rows: N = CREW_ROWS } = {}) {
   const by = Object.fromEntries(ROLE_ORDER.map((r) => [r, namesBy(crew, r)]));
@@ -66,7 +66,7 @@ function crewLayout(crew, { split = true, rows: N = CREW_ROWS } = {}) {
     const names = by[r];
     if (!split || FULL_ROW.includes(r) || names.length <= SLOTS) return [{ role: r, of: r, names }];
     const out = [];
-    for (let i = 0; i < names.length; i += SLOTS) out.push({ role: i ? null : r, of: r, names: names.slice(i, i + SLOTS) });
+    for (let i = 0; i < names.length; i += SLOTS) out.push({ role: r, of: r, cont: i > 0, names: names.slice(i, i + SLOTS) });   // แถวต่อใส่ป้ายตำแหน่งด้วย
     return out;
   });
   for (const drop of ["P", "N", "AH", "RO", "LM", "FM", "CP", "IP"]) {
@@ -74,7 +74,7 @@ function crewLayout(crew, { split = true, rows: N = CREW_ROWS } = {}) {
     if (!by[drop].length) rows = rows.filter((x) => x.role !== drop);
   }
   // แถวต่อ (คนที่ 4+) ทำให้ตำแหน่งที่มีคนไม่มีที่ลง → ไม่แยกแถว (รวมชื่อที่เกินไว้ช่องที่ 3 แบบเดิม) ให้ทุกตำแหน่งยังมีแถวของตัวเอง
-  if (rows.length > N && split && rows.some((x) => !x.role && x.names.length)) {
+  if (rows.length > N && split && rows.some((x) => x.cont)) {
     const r = crewLayout(crew, { split: false, rows: N });
     r.joined = true;
     return r;
