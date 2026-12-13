@@ -4,22 +4,26 @@
 // =====================================================================
 import { supabase } from "./supabase.js";
 
-export async function loadCrew(includeInactive = true) {
+export async function loadCrew(includeInactive = true, { strict = false } = {}) {
   let q = supabase.from("crew_members").select("*").order("code");
   if (!includeInactive) q = q.eq("active", true);
   const { data, error } = await q;
+  if (error && strict) throw error;
   if (error) { console.error(error); return []; }
   return data || [];
 }
 
 // เพิ่มคนใหม่ — รหัสห้ามซ้ำ
 //  นามสกุล / เบอร์โทร / Callsign (migration_52) — ชื่อที่แสดงในจัดบินใช้ full_name (ยศ + ชื่อ) อย่างเดียว
-export async function addCrew({ code, full_name, position, note, last_name, phone, callsign }) {
+export async function addCrew({ code, full_name, position, note, last_name, phone, callsign, secondary_quals = [],
+  active = true, can_fly_500 = true, can_fly_600 = true, last_500_date = null, last_600_date = null }) {
   const opt = (v) => (v || "").trim() || null;
-  const row = { code: code.trim(), full_name: full_name.trim(), position: opt(position), note: opt(note) };
+  const row = { code: code.trim(), full_name: full_name.trim(), position: opt(position), note: opt(note),
+    active, can_fly_500, can_fly_600, last_500_date, last_600_date };
   if (opt(last_name)) row.last_name = opt(last_name);
   if (opt(phone)) row.phone = opt(phone);
   if (opt(callsign)) row.callsign = opt(callsign);
+  if (secondary_quals.length) row.secondary_quals = secondary_quals;
   const { error } = await supabase.from("crew_members").insert(row);
   return error;
 }
@@ -45,7 +49,7 @@ export async function deleteCrew(id) {
 const PILOT_POSITIONS = ["AC", "IP", "P", "CP", "นบ.ราชฯ 1", "นบ.ราชฯ 2", "ตห.", "N"];   // ผอ.เดินทาง ไม่นับ
 const HOUR_POSITIONS  = ["AC", "IP", "P", "CP", "นบ.ราชฯ 1", "นบ.ราชฯ 2", "ตห."];
 
-export async function loadMonthlyStats(year, month /* 0-11 */) {
+export async function loadMonthlyStats(year, month /* 0-11 */, { strict = false } = {}) {
   const pad = (n) => String(n).padStart(2, "0");
   const first = `${year}-${pad(month + 1)}-01`;
   const last  = `${year}-${pad(month + 1)}-${pad(new Date(year, month + 1, 0).getDate())}`;
@@ -56,6 +60,7 @@ export async function loadMonthlyStats(year, month /* 0-11 */) {
     .not("crew_member_id", "is", null)
     .gte("missions.mission_date", first)
     .lte("missions.mission_date", last);
+  if (error && strict) throw error;
   if (error) { console.error(error); return {}; }
 
   // รวมตำแหน่งของแต่ละคนต่อภารกิจก่อน (กันนับซ้ำ)
@@ -116,7 +121,7 @@ export async function setAliases(crewId, list, current) {
 //   • แบบเครื่องจาก aircraft.type ("…500" / "…600")
 //  คืน { crew_member_id: { "500": "YYYY-MM-DD", "600": "YYYY-MM-DD" } }
 // =====================================================================
-export async function loadLastFlown(todayISO) {
+export async function loadLastFlown(todayISO, { strict = false } = {}) {
   const out = {};
   const PAGE = 1000;
   for (let from = 0; ; from += PAGE) {
@@ -126,6 +131,7 @@ export async function loadLastFlown(todayISO) {
       .not("crew_member_id", "is", null)
       .lte("missions.mission_date", todayISO)
       .range(from, from + PAGE - 1);
+    if (error && strict) throw error;
     if (error) { console.error(error); break; }
     (data || []).forEach((r) => {
       const m = r.missions;
