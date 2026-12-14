@@ -57,10 +57,6 @@ a{color:var(--primary)}
 .brand{font-family:"Bai Jamjuree",sans-serif;font-weight:700;font-size:16.5px;letter-spacing:-.01em;
   display:flex;align-items:center;gap:8px;white-space:nowrap;flex:none}
 .brand .mk{width:30px;height:30px;object-fit:contain;flex:none}
-/* ธีมตั้งเอง (js/theme.js) — กดสลับ สว่าง ⇄ มืด */
-.theme-pin{font:inherit;font-family:"IBM Plex Sans Thai",sans-serif;font-size:11.5px;font-weight:600;letter-spacing:0;
-  border:1px dashed var(--line-strong);background:var(--surface-2);color:var(--muted);border-radius:6px;padding:2px 8px;cursor:pointer}
-.theme-pin:hover{color:var(--ink);border-color:var(--primary)}
 .nav{display:flex;gap:2px;margin-inline-start:auto;align-items:center;flex-wrap:wrap;justify-content:flex-end;min-width:0;padding:4px 0}
 .nav a{
   text-decoration:none;color:var(--muted);font-size:13.5px;font-weight:500;
@@ -94,6 +90,48 @@ a{color:var(--primary)}
 @media(max-width:420px){
   .brand{font-size:15px}
   .brand .mk{width:26px;height:26px}
+}
+
+/* สวิตช์ธีมร่วมของแถบเมนูและหน้าลงชื่อเข้าใช้ */
+fo-theme{display:inline-flex;flex:none;align-items:center;height:44px}
+fo-theme button{
+  position:relative;width:66px;height:32px;padding:0;border-radius:20px;
+  border:1px solid #bec6ce;background:#e1e5ea;box-shadow:inset 0 2px 4px #12192326;cursor:pointer
+}
+fo-theme button:focus-visible{outline:2px solid var(--primary);outline-offset:3px}
+fo-theme button::before{content:"";position:absolute;inset:-7px 0}
+fo-theme button::after{
+  content:"";position:absolute;top:2px;left:2px;width:26px;height:26px;
+  border-radius:50%;background:white;box-shadow:0 1px 4px #0003
+}
+fo-theme svg{position:absolute;top:5px;width:20px;height:20px}
+fo-theme .sun{right:7px;stroke:#ac6205;stroke-width:1.8;stroke-linecap:round;fill:#ffbd4b}
+fo-theme .moon{left:7px;fill:#eaf2ff;opacity:0}
+fo-theme [aria-checked="true"]{background:#060a10;border-color:#445163}
+fo-theme [aria-checked="true"]::after{transform:translateX(34px)}
+fo-theme [aria-checked="true"] .sun{opacity:0}
+fo-theme [aria-checked="true"] .moon{opacity:1}
+.auth-card{position:relative}
+.auth-card fo-theme{position:absolute;top:8px;right:12px}
+@media(prefers-reduced-motion:no-preference){
+  fo-theme button,fo-theme svg{transition:background-color .2s,border-color .2s,opacity .18s}
+  fo-theme button::after{transition:transform .22s ease}
+  .theme-changing :is(body,.topbar,.auth-card,.sheet,.tablewrap,th,td,.btn,input,select,textarea){
+    transition:background-color .22s,color .22s,border-color .22s
+  }
+}
+@media(min-width:1081px) and (max-width:1520px){
+  .topbar .nav a{padding-inline:7px}
+}
+@media(max-width:540px){
+  .topbar .wrap{padding-inline:10px;gap:6px}
+  .topbar .userchip{margin:0;gap:6px}
+  .topbar .brand{font-size:14px;gap:4px}
+  .topbar .userchip .role{padding-inline:4px}
+  .topbar .userchip .btn{padding-inline:7px}
+}
+@media(max-width:410px){
+  .topbar .brand{font-size:0;gap:0}
 }
 
 /* ---------- buttons ---------- */

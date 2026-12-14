@@ -10,8 +10,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bai+Jamjuree:wght@600;700&family=IBM+Plex+Sans+Thai:wght@400;500;600&family=IBM+Plex+Mono&display=swap">
-<link rel="stylesheet" href="css/style.css">
 <script src="js/theme.js"></script>
+<link rel="stylesheet" href="css/style.css">
 <style>
   .req-card{border:1px solid var(--accent);border-radius:var(--radius);overflow:hidden;margin-bottom:26px}
   .req-head{background:var(--accent-soft);color:var(--warn);padding:12px 18px;font-weight:600;
@@ -31,13 +31,6 @@
   .admin-quota.full{background:var(--accent-soft);color:var(--warn)}
   .lock-badge{font-size:11px;font-weight:600;background:var(--accent-soft);color:var(--warn);
               border-radius:5px;padding:1px 7px;margin-inline-start:6px;white-space:nowrap}
-  .theme-box{display:flex;flex-wrap:wrap;gap:12px 18px;align-items:center;justify-content:space-between;
-             background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:12px 16px;margin:0 0 22px;font-size:13.5px}
-  .theme-box #themeNow{font-size:12.5px;margin-top:2px}
-  .seg{display:inline-flex;border:1px solid var(--line-strong);border-radius:9px;overflow:hidden}
-  .seg button{font:inherit;font-size:13px;font-weight:600;padding:7px 14px;border:0;background:var(--surface);color:var(--muted);cursor:pointer}
-  .seg button+button{border-left:1px solid var(--line-strong)}
-  .seg button[aria-checked="true"]{background:var(--primary-soft);color:var(--primary)}
 </style>
 </head>
 <body>
@@ -46,19 +39,6 @@
     <div class="page-head">
       <h1>ผู้ดูแลระบบ</h1>
       <div class="sub">เพิ่มผู้ใช้ · อนุมัติคำขอใช้งาน · กำหนดตำแหน่งและสิทธิ์ — เฉพาะ admin (สูงสุด 3 คน)</div>
-    </div>
-
-    <!-- ===== ธีมหน้าเว็บ: ตั้งเองเพื่อเช็คสีทั้งสองธีม (จำในเบราว์เซอร์นี้) ===== -->
-    <div class="theme-box">
-      <div>
-        <b>ธีมหน้าเว็บ</b> <span class="muted">· เฉพาะเบราว์เซอร์นี้ ใช้ทุกหน้า</span>
-        <div class="muted" id="themeNow"></div>
-      </div>
-      <div class="seg" role="radiogroup" aria-label="ธีมหน้าเว็บ">
-        <button type="button" role="radio" data-theme-set="">อัตโนมัติ</button>
-        <button type="button" role="radio" data-theme-set="light">☀ สว่าง</button>
-        <button type="button" role="radio" data-theme-set="dark">☾ มืด</button>
-      </div>
     </div>
 
     <!-- ===== คำขอใช้งาน (ซ่อนถ้าไม่มี) ===== -->
@@ -135,18 +115,6 @@
 
   const profile = await requireAuth(["admin"]);   // เข้าได้เฉพาะ admin
   if (profile) {
-    // ---- ธีมหน้าเว็บ (js/theme.js) ----
-    const paintTheme = () => {
-      const v = window.foTheme?.get() || "", eff = window.foTheme?.effective();
-      document.querySelectorAll("[data-theme-set]").forEach(b => b.setAttribute("aria-checked", String(b.dataset.themeSet === v)));
-      document.getElementById("themeNow").textContent = v
-        ? `ตั้งไว้เป็นธีม${v === "dark" ? "มืด" : "สว่าง"} — มีปุ่มสลับธีมที่แถบเมนูบนทุกหน้า · เลือก "อัตโนมัติ" เพื่อกลับไปตามเครื่อง`
-        : `ตามการตั้งค่าของเครื่อง (ตอนนี้ธีม${eff === "dark" ? "มืด" : "สว่าง"})`;
-    };
-    document.querySelectorAll("[data-theme-set]").forEach(b => b.addEventListener("click", () => window.foTheme?.set(b.dataset.themeSet)));
-    addEventListener("fo-theme", paintTheme);
-    matchMedia("(prefers-color-scheme: dark)").addEventListener("change", paintTheme);
-    paintTheme();
 
     renderTopbar(profile);
 

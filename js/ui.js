@@ -47,12 +47,13 @@ export function renderTopbar(profile) {
   bar.className = "topbar";
   bar.innerHTML = `
     <div class="wrap">
-      <div class="brand"><img class="mk" src="${EMBLEM}" alt="ตรา ฝูง.603" width="30" height="30"> Flight Operation${ENV_BADGE[DB_ENV] || ""}<button type="button" class="theme-pin" id="__themePin" hidden></button></div>
+      <div class="brand"><img class="mk" src="${EMBLEM}" alt="ตรา ฝูง.603" width="30" height="30"> Flight Operation${ENV_BADGE[DB_ENV] || ""}</div>
       <button class="nav-toggle" id="__navToggle" aria-label="เมนู" aria-expanded="false">
         <span></span><span></span><span></span>
       </button>
       <nav class="nav" id="__nav">${links}</nav>
       <div class="userchip">
+        <fo-theme></fo-theme>
         <span class="role">${escHtml(profile.role)}</span>
         <span class="uname">${escHtml(profile.full_name || profile.email)}</span>
         <button class="btn sm ghost" id="__signout">ออก</button>
@@ -61,17 +62,6 @@ export function renderTopbar(profile) {
   document.body.prepend(bar);
   document.getElementById("__signout").addEventListener("click", signOut);
 
-  // ธีมที่ตั้งเองจากหน้าผู้ดูแลระบบ (js/theme.js) → ปุ่มเล็กที่แถบเมนู กดสลับ สว่าง ⇄ มืด ได้ทุกหน้า · อัตโนมัติ = ซ่อน
-  const pin = document.getElementById("__themePin");
-  const paintPin = () => {
-    const v = window.foTheme?.get() || "";
-    pin.hidden = !v;
-    pin.textContent = v === "dark" ? "☾ มืด" : "☀ สว่าง";
-    pin.title = `ธีมตั้งเอง (${v === "dark" ? "มืด" : "สว่าง"}) — กดเพื่อสลับ · กลับเป็นอัตโนมัติได้ที่หน้าผู้ดูแลระบบ`;
-  };
-  pin.addEventListener("click", () => window.foTheme?.set(window.foTheme.get() === "dark" ? "light" : "dark"));
-  addEventListener("fo-theme", paintPin);
-  paintPin();
 
   // ลิงก์ COWBOY GUIDE: ถามสิทธิ์จากฐาน (ครั้งเดียวต่อ session) แล้วค่อยเติมลิงก์
   if (guideOk(profile) === null) checkGuide(profile).then((ok) => {
