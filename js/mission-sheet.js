@@ -14,13 +14,26 @@ const esc = (s) => escRaw(fmtPhonesIn(s));
 export const ROYAL_ROLES = ["นบ.ราชฯ 1", "นบ.ราชฯ 2"];
 export const hidePilotRow = (role, crew) => ["IP", "P", "CP"].includes(role)
   && crew.some((c) => ROYAL_ROLES.includes(c.position) && (c.crew_name || "").trim());
-function crewRow(role, crew, edit = false) {
+// nx = คำขอแก้ชื่อ (migration_72 · js/name-requests.js): { dept: "FM"… = ฝ่ายที่ดูอยู่ (ชื่อในตำแหน่งนี้คลิกขอแก้ได้), req(c) → คำขอค้าง }
+//  ชื่อที่มีคำขอค้าง → ช่องสีแดง (.nreq) + data-req (ผู้วางแผนคลิกเพื่ออนุมัติ/ปฏิเสธ)
+function nameAttrs(c, role, nx) {
+  const r = nx?.req?.(c);
+  const cls = [r ? "nreq" : "", nx?.dept === role ? "ed-c dept-c" : ""].filter(Boolean).join(" ");
+  return (cls ? ` class="${cls}"` : "") + (nx?.dept === role ? ` data-dcrew="${c.id}"` : "")
+    + (r ? ` data-req="${r.id}" title="${escRaw(`รออนุมัติ: ${c.crew_name.trim()} → ${r.new_name}`)}"` : "");
+}
+function crewRow(role, crew, edit = false, nx = null) {
   const list = crew.filter(c => (c.position||"").toUpperCase() === role && (c.crew_name || "").trim())
                    .sort((a,b)=>(a.sort_order||0)-(b.sort_order||0));
   if (!list.length && !DEFAULT_CREW_SLOTS.includes(role)) return "";
   if (!list.length && hidePilotRow(role, crew)) return "";
   // data-role → ลากสลับลำดับในตำแหน่งเดียวกันได้ (js/sheet-edit.js wireCrewDrag · ผู้ใช้ขอ 24 พ.ย. 69)
-  const nm = (c) => edit ? `<span class="ed-c" data-crew="${c.id}" data-role="${esc(role)}">${esc(c.crew_name.trim())}</span>` : esc(c.crew_name.trim());
+  const chip = (c) => {
+    if (!edit) return `<span${nameAttrs(c, role, nx)}>${esc(c.crew_name.trim())}</span>`;
+    const r = nx?.req?.(c);
+    return `<span class="ed-c${r ? " nreq" : ""}" data-crew="${c.id}" data-role="${esc(role)}"${r ? ` data-req="${r.id}" title="${escRaw(`รออนุมัติ: ${c.crew_name.trim()} → ${r.new_name}`)}"` : ""}>${esc(c.crew_name.trim())}</span>`;
+  };
+  const nm = (c) => edit || nx ? chip(c) : esc(c.crew_name.trim());
   // นบ.ราชฯ → 1 คน = 1 แถว (เหมือนกระดานจริง)
   if (role === "นบ.ราชฯ 1" || role === "นบ.ราชฯ 2")
     return list.map(c => `<tr><td class="lb">${role}</td><td colspan="5" class="v">${nm(c)}</td></tr>`).join("");
@@ -28,14 +41,16 @@ function crewRow(role, crew, edit = false) {
   if (role === "AC") return `<tr><td class="lb">${role}</td><td colspan="5" class="v">${list.map(nm).join(" · ")}</td></tr>`;
   const slots = Math.max(3, list.length);          // อย่างน้อย 3 ช่องให้ตรงกับกระดาน
   const cells = Array.from({length: slots}, (_, i) => list[i]
-    ? (edit ? `<span class="ed-c" data-crew="${list[i].id}" data-role="${esc(role)}">${esc(list[i].crew_name.trim())}</span>` : `<span>${esc(list[i].crew_name.trim())}</span>`)
+    ? chip(list[i])
     : (edit ? `<span class="ed-c" data-crew-add="${role}" data-role="${esc(role)}"></span>` : `<span></span>`)).join("");
   return `<tr><td class="lb">${role}</td><td colspan="5" class="v">
             <div class="crewgrid">${cells}</div></td></tr>`;
 }
 
 //  edit = true (หน้าหลัก · ผู้วางแผน) → คลิกช่องเพื่อแก้ได้ (js/sheet-edit.js) · data-f = ชื่อคอลัมน์ใน missions
-export function sheetHTML(m, { planner = false, edit = false } = {}) {
+//  dept / reqOf(m, c) = คำขอแก้ชื่อ (ดู nameAttrs) · dept → ซ่อนปุ่มรายงาน (ฝ่ายดูอย่างเดียว)
+export function sheetHTML(m, { planner = false, edit = false, dept = null, reqOf = null } = {}) {
+  const nx = dept || reqOf ? { dept, req: reqOf ? (c) => reqOf(m, c) : null } : null;
   const crew = m.mission_crew || [];
   const f = (col) => edit ? ` data-f="${col}"` : "";
   const ac = m.aircraft ? acLabel(m.aircraft) : "";
@@ -50,7 +65,7 @@ export function sheetHTML(m, { planner = false, edit = false } = {}) {
       <span class="kind">${esc(KINDS[m.kind] || KINDS[DEFAULT_KIND])}</span>
       ${planner ? `<button type="button" class="drag-h" data-drag title="ลากเพื่อย้ายตำแหน่งการ์ด" aria-label="ลากเพื่อย้าย">⠿</button>` : ""}
       <span style="font-weight:700;font-size:13px">${esc(m.callsign || "-")}</span>
-      <div class="sheet-actions">
+      <div class="sheet-actions"${dept ? " hidden" : ""}>
         ${planner ? `<a class="btn sm" href="mission.html?id=${m.id}">แก้ไข</a>
                      <button class="btn sm" data-del data-name="${esc(missionNameLines(m).join(" / ") || m.callsign || "")}" style="color:var(--crit)">ลบ</button>` : ``}
         ${state === "cancelled"
@@ -78,7 +93,7 @@ export function sheetHTML(m, { planner = false, edit = false } = {}) {
       <tr><td class="lb">เส้นทางบิน</td><td colspan="5" class="v c"${f("route")}>${v(m.route)}</td></tr>
       <tr><td class="lb">หน.คณะ</td><td colspan="5" class="v"${f("head_delegation")}>${v(m.head_delegation)}</td></tr>
       ${m.travel_director ? `<tr><td class="lb">ผอ.เดินทาง</td><td colspan="5" class="v"${f("travel_director")}>${esc(m.travel_director)}</td></tr>` : ""}
-      ${[...PILOT_ROLES, ...OTHER_ROLES].map(r => crewRow(r, crew, edit)).join("")}
+      ${[...PILOT_ROLES, ...OTHER_ROLES].map(r => crewRow(r, crew, edit, nx)).join("")}
       ${edit ? `<tr class="ed-addrow"><td colspan="6" data-crew-new>+ เพิ่มลูกเรือ / ผอ.เดินทาง / น.เอกสาร</td></tr>` : ""}
       <tr><td class="lb">POCคณะ</td><td colspan="5" class="v"${f("poc")}>${poc.length ? poc.map(esc).join("<br>") : v("")}</td></tr>
       ${m.doc_officer ? `<tr><td class="lb">น.เอกสาร</td><td colspan="5" class="v"${f("doc_officer")}>${esc(m.doc_officer)}</td></tr>` : ""}

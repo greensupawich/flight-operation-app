@@ -6,9 +6,13 @@ import { esc } from "./esc.js";
 import { supabase } from "./supabase.js";
 import { attachSuggest } from "./combobox.js";
 
-export const ROLES  = ["admin","planner","pilot","crew","viewer"];
+// FM / RO / LM / AH = ฝ่ายลูกเรือ: เห็นแค่หน้าหลัก ดูอย่างเดียว · ขอแก้ชื่อคนในตำแหน่งตัวเองได้ (migration_72 · 14 ธ.ค. 69)
+//  crew (เจ้าหน้าที่) เลิกใช้แล้ว — ยังอยู่ในฐานข้อมูล แสดงเฉพาะผู้ใช้ที่ยังเป็น crew อยู่ เพื่อให้ admin เปลี่ยน
+export const ROLES  = ["admin","planner","pilot","fm","ro","lm","ah","viewer"];
 export const ROLE_LABEL = {
-  admin:"ผู้ดูแลระบบ", planner:"ผู้วางแผน", pilot:"นักบิน", crew:"เจ้าหน้าที่", viewer:"ผู้ชม",
+  admin:"ผู้ดูแลระบบ", planner:"ผู้วางแผน", pilot:"นักบิน",
+  fm:"ฝ่าย FM", ro:"ฝ่าย RO", lm:"ฝ่าย LM", ah:"ฝ่าย AH", viewer:"ผู้ชม",
+  crew:"เจ้าหน้าที่ (เลิกใช้ — เลือกสิทธิ์ใหม่)",
 };
 const STATUS = ["pending","active","disabled"];
 export const DEFAULT_ADMIN_EMAIL = "green.supawich@gmail.com";
@@ -85,7 +89,7 @@ export function renderRequests(card, tbody, countEl, profiles, onDone) {
       <td class="muted" style="font-size:12.5px">${fmtTime(p.created_at)}</td>
       <td>
         <select data-role style="min-width:120px">
-          ${ROLES.map(r=>`<option value="${r}" ${r==="crew"?"selected":""}
+          ${ROLES.map(r=>`<option value="${r}" ${r==="viewer"?"selected":""}
              ${r==="admin" && adminCount(profiles)>=MAX_ADMINS ? "disabled" : ""}>${ROLE_LABEL[r]}${r==="admin" && adminCount(profiles)>=MAX_ADMINS ? " (ครบ 3 คน)" : ""}</option>`).join("")}
         </select>
       </td>
@@ -126,7 +130,7 @@ export function renderUsers(tbody, profiles, onDone, crew = [], selfId = null) {
     .sort((a, b) => (isDefaultAdmin(b) - isDefaultAdmin(a)) || ((b.role === "admin") - (a.role === "admin")));
   const full = adminCount(profiles) >= MAX_ADMINS;
 
-  // ช่องผูกชื่อในทะเบียนนักบิน — เจ้าหน้าที่ (crew) รายงานหลังบินได้เฉพาะภารกิจที่ชื่อตัวเองอยู่ในลูกเรือ (นักบินได้ทุกภารกิจ — migration_46)
+  // ช่องผูกชื่อในทะเบียนนักบิน — เจ้าหน้าที่ (crew · เลิกใช้) รายงานหลังบินได้เฉพาะภารกิจที่ชื่อตัวเองอยู่ในลูกเรือ (นักบินได้ทุกภารกิจ — migration_46)
   function crewCell(p) {
     const sug = !p.crew_member_id ? suggestCrew(p, crew) : null;
     const cur = crew.find((c) => c.id === p.crew_member_id);
@@ -137,7 +141,7 @@ export function renderUsers(tbody, profiles, onDone, crew = [], selfId = null) {
 
   tbody.innerHTML = rows.length ? rows.map((p) => {
     const locked = isDefaultAdmin(p);
-    const roleOpts = ROLES.map((r) => {
+    const roleOpts = (ROLES.includes(p.role) ? ROLES : [...ROLES, p.role]).map((r) => {
       const block = r === "admin" && full && p.role !== "admin";
       return `<option value="${r}" ${r === p.role ? "selected" : ""} ${block ? "disabled" : ""}>${ROLE_LABEL[r]}${block ? " (ครบ 3 คน)" : ""}</option>`;
     }).join("");

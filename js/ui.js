@@ -1,7 +1,7 @@
 // =====================================================================
 //  ui.js — ส่วนประกอบหน้าจอที่ใช้ร่วมกัน (แถบเมนูด้านบน)
 // =====================================================================
-import { signOut, canPlan, isAdmin } from "./auth.js";
+import { signOut, canPlan, isAdmin, deptOf } from "./auth.js";
 import { DB_ENV, supabase } from "./supabase.js";
 import { esc as escHtml } from "./esc.js";
 import "./fit-width.js";                                                    // จอคอม: ตารางกว้างย่อให้พอดี
@@ -35,7 +35,10 @@ const ENV_BADGE = {
 // วาดแถบเมนู แล้วเสียบไว้บนสุดของ body
 export function renderTopbar(profile) {
   const here = location.pathname.split("/").pop() || "dashboard.html";
+  const dept = deptOf(profile);                    // ฝ่าย FM/RO/LM/AH → เมนูมีแค่หน้าหลัก (migration_72)
+  if (dept && here !== "home.html") { location.replace("home.html"); return; }
   const links = LINKS
+    .filter((l) => !dept || l.href === "home.html")
     .filter((l) => (!l.adminOnly || isAdmin(profile)) && (!l.plannerOnly || canPlan(profile)))
     .filter((l) => !l.guideOnly || guideOk(profile) === true)
     .map((l) => l.external
@@ -54,7 +57,7 @@ export function renderTopbar(profile) {
       <nav class="nav" id="__nav">${links}</nav>
       <div class="userchip">
         <fo-theme></fo-theme>
-        <span class="role">${escHtml(profile.role)}</span>
+        <span class="role">${escHtml(dept || profile.role)}</span>
         <span class="uname">${escHtml(profile.full_name || profile.email)}</span>
         <button class="btn sm ghost" id="__signout">ออก</button>
       </div>
@@ -64,7 +67,7 @@ export function renderTopbar(profile) {
 
 
   // ลิงก์ COWBOY GUIDE: ถามสิทธิ์จากฐาน (ครั้งเดียวต่อ session) แล้วค่อยเติมลิงก์
-  if (guideOk(profile) === null) checkGuide(profile).then((ok) => {
+  if (!dept && guideOk(profile) === null) checkGuide(profile).then((ok) => {
     if (!ok) return;
     const g = LINKS.find((l) => l.guideOnly);
     const a = document.createElement("a");

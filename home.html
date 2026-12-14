@@ -124,6 +124,11 @@
   .acp-stby .poc{margin-top:5px;font-size:11px;color:var(--muted)}
   /* ช่อง STBY แก้ได้ (ผู้วางแผน) */
   .acp-stby .ed-c{cursor:pointer;border-radius:3px;padding:0 2px}
+  .acp-stby .nreq{padding:0 2px}
+  .nreq-bar{margin-top:6px;font-size:12.5px;color:var(--crit);display:flex;flex-wrap:wrap;gap:4px 6px;align-items:center}
+  .nreq-bar button{font:inherit;font-size:12px;border:1px solid var(--crit);color:var(--crit);background:var(--surface);border-radius:5px;padding:1px 7px;cursor:pointer}
+  .nreq-bar button.on{background:var(--crit);color:#fff}
+  @media print{ .nreq-bar{display:none!important} }
   .acp-stby .hd .tag[data-f]{cursor:pointer}
   .acp-stby .hd .tag[data-f]:hover{background:var(--primary-soft);box-shadow:inset 0 0 0 1px var(--primary)}
   .acp-stby .ed-c:hover{background:var(--primary-soft);box-shadow:inset 0 0 0 1px var(--primary)}
@@ -194,6 +199,7 @@
       <div>
         <h1 id="title">ภารกิจวันนี้</h1>
         <div class="sub" id="sub">กำลังโหลด…</div>
+        <div class="nreq-bar" id="nreqBar" hidden></div>
       </div>
       <div class="links">
         <button class="btn sm" id="prevDay" title="วันก่อนหน้า">←</button>
@@ -221,7 +227,7 @@
 </main>
 
 <script type="module">
-  import { getCurrentProfile, canPlan } from "./js/auth.js";
+  import { getCurrentProfile, canPlan, deptOf } from "./js/auth.js";
   import { renderTopbar } from "./js/ui.js";
   import { loadMissionsByDate, reportOf, loadCrewRoster, DEFAULT_CREW_SLOTS, stbyLabel, fmtPhone, fmtPhonesIn, splitDefect, qualStyle } from "./js/missions.js";
   import { sheetHTML, orderMissions, hasCustomOrder, wireReorder, resetOrder, wireSheetDelete } from "./js/mission-sheet.js";
@@ -230,6 +236,7 @@
   import { exportBoardXlsx, defaultBoardFileName, renderBoardHtml, fitShrinkCells, BOARD_HTML_CSS, boardToPngBlob } from "./js/board-excel.js";
   import { wireSheetEdit, wireCrewDrag } from "./js/sheet-edit.js";
   import { attachSuggest } from "./js/combobox.js";
+  import { loadNameRequests, loadPendingDates, requestIndex, wireDeptEdit, wireReview } from "./js/name-requests.js";
   import { openDailySheet } from "./js/daily-sheet.js";
   import { openDailyReport } from "./js/daily-report.js";
 
@@ -242,6 +249,10 @@
   } else {
     renderTopbar(profile);
     const planner = canPlan(profile);
+    // ฝ่าย FM/RO/LM/AH (migration_72): ดูอย่างเดียว · คลิกชื่อในตำแหน่งตัวเองเพื่อขอแก้ → ผู้วางแผนอนุมัติ
+    const dept = deptOf(profile);
+    let nreq = requestIndex([]);                 // คำขอแก้ชื่อที่ค้างของวันที่ดูอยู่
+    if (dept) document.querySelectorAll('#dayLink, .home-head a[href="status.html"]').forEach((a) => { a.hidden = true; });
     const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
     const TH_MONTH = ["มกราคม","กุมภาพันธ์","มีนาคม","เมษายน","พฤษภาคม","มิถุนายน",
@@ -314,9 +325,14 @@
         const lines = rolesOrder.map(r => {
           const list = crew.filter(c => (c.position||"").toUpperCase() === r && (c.crew_name||"").trim())
                            .sort((a,b)=>(a.sort_order||0)-(b.sort_order||0));
-          if (!planner) return list.length ? `<div class="rl">${r}</div><div>${list.map(c => esc(fmtPhonesIn(c.crew_name.trim()))).join("  ·  ")}</div>` : "";
+          // คำขอแก้ชื่อค้าง → สีแดง (data-req) · ฝ่ายเดียวกับแถว → คลิกขอแก้ได้ (data-dcrew)
+          const rq = (c) => { const q = nreq.of(m, c); return q ? ` data-req="${q.id}" title="${esc(`รออนุมัติ: ${c.crew_name.trim()} → ${q.new_name}`)}"` : ""; };
+          const cls = (c) => (nreq.of(m, c) ? " nreq" : "");
+          if (!planner) return list.length ? `<div class="rl">${r}</div><div>${list.map(c => dept === r || nreq.of(m, c)
+              ? `<span class="${dept === r ? "ed-c dept-c" : ""}${cls(c)}"${dept === r ? ` data-dcrew="${c.id}"` : ""}${rq(c)}>${esc(fmtPhonesIn(c.crew_name.trim()))}</span>`
+              : esc(fmtPhonesIn(c.crew_name.trim()))).join("  ·  ")}</div>` : "";
           if (!list.length && !DEFAULT_CREW_SLOTS.includes(r)) return "";
-          return `<div class="rl">${r}</div><div>${list.map(c => `<span class="ed-c" data-crew="${c.id}">${esc(fmtPhonesIn(c.crew_name.trim()))}</span>`).join("  ·  ")}
+          return `<div class="rl">${r}</div><div>${list.map(c => `<span class="ed-c${cls(c)}" data-crew="${c.id}"${rq(c)}>${esc(fmtPhonesIn(c.crew_name.trim()))}</span>`).join("  ·  ")}
                     <span class="ed-c ed-plus" data-crew-add="${r}" title="เพิ่ม ${r}">+</span></div>`;
         }).join("") + (planner ? `<div class="ed-newline"><span class="ed-c" data-crew-new>+ เพิ่มลูกเรือ</span></div>` : "");
         const label = esc(stbyLabel(m));                              // ป้าย = ชื่อภารกิจที่กรอก
@@ -448,6 +464,30 @@
       wireSheetEdit(document.getElementById("sheets"), opts);
       wireCrewDrag(document.getElementById("sheets"), opts);        // ลากชื่อลูกเรือสลับลำดับในตำแหน่งเดียวกัน (24 พ.ย. 69)
       wireSheetEdit(document.getElementById("acp"), opts);          // ช่อง STBY ใต้แผงสถานภาพเครื่อง
+      // ช่องสีแดง = คำขอแก้ชื่อจากฝ่าย → คลิกเพื่ออนุมัติ / ปฏิเสธ (แทนกล่องแก้ปกติ)
+      const ropts = { getMission: opts.getMission, getReqById: (id) => nreq.byId.get(id), onSaved: () => refresh() };
+      wireReview(document.getElementById("sheets"), ropts);
+      wireReview(document.getElementById("acp"), ropts);
+    }
+    if (dept) {
+      const dopts = { dept, getMission: (id) => lastData?.missions.find((m) => m.id === id), getReq: (m, c) => nreq.of(m, c), onSaved: () => refresh() };
+      wireDeptEdit(document.getElementById("sheets"), dopts);
+      wireDeptEdit(document.getElementById("acp"), dopts);
+    }
+    // ผู้วางแผน: วันที่มีคำขอแก้ชื่อค้าง → ป้ายใต้หัวข้อ คลิกเพื่อไปวันนั้น
+    async function renderReqBar() {
+      const bar = document.getElementById("nreqBar");
+      const dates = planner ? await loadPendingDates() : [];
+      bar.hidden = !dates.length;
+      if (!dates.length) return;
+      bar.innerHTML = `คำขอแก้ชื่อรออนุมัติ ${dates.reduce((a, d) => a + d.n, 0)} รายการ: ` + dates.map((d) => {
+        const [y, mo, da] = d.date.split("-").map(Number);
+        return `<button type="button" class="${d.date === date ? "on" : ""}" data-go="${d.date}">${shortTH(new Date(y, mo - 1, da))} (${d.n})</button>`;
+      }).join(" ") + ` <span class="muted">· คลิกช่องสีแดงบนการ์ดเพื่ออนุมัติ</span>`;
+      bar.querySelectorAll("[data-go]").forEach((b) => b.addEventListener("click", () => {
+        const [y, mo, da] = b.dataset.go.split("-").map(Number);
+        setView(new Date(y, mo - 1, da)); refresh();
+      }));
     }
     // ข้อมูลกระดานของวันที่ day (หน้าจอ + Export Excel หลายวัน) · now = สถานภาพเครื่องปัจจุบัน (โหลดครั้งเดียวได้)
     //  แผงสถานภาพ บ. = สถานภาพ ณ วันก่อนหน้า (เช่น กระดานวันที่ 4 → สถานภาพวันที่ 3) จากประวัติ (migration_54)
@@ -475,6 +515,8 @@
       const box = document.getElementById("sheets");
       const b = await loadBoard(view);
       const { missions: all, aircraft, defMap, chkMap, noteToday, noteNext } = b;
+      nreq = requestIndex(planner || dept ? await loadNameRequests(all.map((m) => m.id)) : []);
+      renderReqBar();
       acDay = b.asOf; histInfo = b.hist; planInfo = b.plan;
       // ช่อง STBY ล่างแผงสถานภาพ = เฉพาะชนิด "stby" อันสุดท้าย (สร้างล่าสุด) · STBY เดโชชัย / STBY (ภารกิจ) วางเป็นการ์ดเหมือนภารกิจปกติ
       const stbys = all.filter(m => m.kind === "stby").slice(-1);
@@ -487,10 +529,10 @@
       const cancelled = list.filter(m => m.status === "cancelled").length;
       const custom = hasCustomOrder(list);
       document.getElementById("sub").textContent = list.length
-        ? `${list.length} ภารกิจ · ${custom ? "เรียงตามที่จัดเอง" : "เรียงตามเวลา T/O"}${planner && list.length > 1 ? " (ลาก ⠿ เพื่อย้าย)" : ""}${planner ? " · คลิกช่องเพื่อแก้" : ""} · รายงานแล้ว ${done}${cancelled ? ` · ยกเลิก ${cancelled}` : ""}${stbys.length ? ` · STBY ${stbys.length}` : ""}`
+        ? `${list.length} ภารกิจ · ${custom ? "เรียงตามที่จัดเอง" : "เรียงตามเวลา T/O"}${planner && list.length > 1 ? " (ลาก ⠿ เพื่อย้าย)" : ""}${planner ? " · คลิกช่องเพื่อแก้" : ""}${dept ? ` · คลิกชื่อ ${dept} เพื่อขอแก้` : ""} · รายงานแล้ว ${done}${cancelled ? ` · ยกเลิก ${cancelled}` : ""}${stbys.length ? ` · STBY ${stbys.length}` : ""}`
         : "ยังไม่มีภารกิจในวันนี้";
       box.innerHTML = list.length
-        ? list.map(m => sheetHTML(m, { planner, edit: planner })).join("")
+        ? list.map(m => sheetHTML(m, { planner, edit: planner, dept, reqOf: nreq.of })).join("")
         : `<div class="empty" style="grid-column:1/-1">ยังไม่มีภารกิจในวันนี้${planner ? ' · กด "+ เพิ่มภารกิจ" เพื่อสร้าง' : ""}</div>`;
       wireSheetDelete(box, refresh);
       if (planner) {

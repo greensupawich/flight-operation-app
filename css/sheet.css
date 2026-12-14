@@ -93,6 +93,22 @@ table.fm td.c{text-align:center}
   .sheet [data-f],.sheet .ed-c{background:none!important;box-shadow:none!important}
 }
 
+/* ---------- คำขอแก้ชื่อจากฝ่าย FM/RO/LM/AH (js/name-requests.js · migration_72) ---------- */
+.sheet .dept-c,.acp-stby .dept-c{cursor:pointer}
+.sheet .dept-c:hover,.acp-stby .dept-c:hover{background:var(--primary-soft);box-shadow:inset 0 0 0 1px var(--primary)}
+.sheet .nreq,.acp-stby .nreq{background:#d64545!important;color:#fff!important;box-shadow:none!important;cursor:pointer;border-radius:2px}
+.crewgrid .nreq{display:block}
+.ced.nrq{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(400px,calc(100vw - 24px))}
+.ced-bg.nrq-bg{background:rgba(10,14,20,.28)}
+.nrq-cur{font-weight:600;padding:2px 0 4px}
+.nrq-grid{display:grid;grid-template-columns:auto 1fr;gap:5px 12px;font-size:13.5px;align-items:baseline}
+.nrq-grid > span:nth-child(odd){color:var(--muted);font-size:12px}
+.nrq-old{text-decoration:line-through;color:var(--muted)}
+.nrq-new{color:var(--crit)}
+.nrq-tag{font-size:11px;font-weight:600;color:var(--muted);border:1px solid var(--line-strong);border-radius:4px;padding:0 5px;margin-inline-start:4px}
+@media(max-width:699px){ .ced.nrq{top:auto;bottom:0;left:0;right:0;transform:none;width:auto;border-radius:14px 14px 0 0;
+                          padding:14px 16px calc(14px + env(safe-area-inset-bottom))} }
+
 /* ลากสลับลูกเรือบนการ์ด (js/sheet-edit.js wireCrewDrag) */
 .sheet .ed-c[data-crew]{touch-action:pan-x pan-y}
 .crew-ghost{position:fixed;z-index:80;pointer-events:none;padding:2px 6px;border-radius:6px;background:var(--surface);

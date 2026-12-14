@@ -45,6 +45,10 @@ export async function requireAuth(allowedRoles = []) {
     }
     return null;
   }
+  if (deptOf(profile) && !location.pathname.endsWith("home.html")) {   // ฝ่าย FM/RO/LM/AH เข้าได้แค่หน้าหลัก
+    location.replace("home.html");
+    return null;
+  }
   if (allowedRoles.length && !allowedRoles.includes(profile.role)) {
     alert("คุณไม่มีสิทธิ์เข้าหน้านี้");
     window.location.href = "dashboard.html";
@@ -56,3 +60,6 @@ export async function requireAuth(allowedRoles = []) {
 // ---------- helper บทบาท ----------
 export const canPlan  = (p) => p && ["admin", "planner"].includes(p.role);
 export const isAdmin  = (p) => p && p.role === "admin";
+// ฝ่ายลูกเรือ (migration_72): เห็นแค่หน้าหลัก ดูอย่างเดียว · ขอแก้ชื่อในตำแหน่งตัวเองได้ → "FM" / "RO" / "LM" / "AH" หรือ null
+export const DEPT_ROLES = ["fm", "ro", "lm", "ah"];
+export const deptOf   = (p) => p && p.status === "active" && DEPT_ROLES.includes(p.role) ? p.role.toUpperCase() : null;
