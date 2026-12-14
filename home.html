@@ -128,6 +128,7 @@
   .nreq-bar{margin-top:6px;font-size:12.5px;color:var(--crit);display:flex;flex-wrap:wrap;gap:4px 6px;align-items:center}
   .nreq-bar button{font:inherit;font-size:12px;border:1px solid var(--crit);color:var(--crit);background:var(--surface);border-radius:5px;padding:1px 7px;cursor:pointer}
   .nreq-bar button.on{background:var(--crit);color:#fff}
+  .nreq-bar a.sq{color:var(--crit);font-weight:600}
   @media print{ .nreq-bar{display:none!important} }
   .acp-stby .hd .tag[data-f]{cursor:pointer}
   .acp-stby .hd .tag[data-f]:hover{background:var(--primary-soft);box-shadow:inset 0 0 0 1px var(--primary)}
@@ -237,6 +238,7 @@
   import { wireSheetEdit, wireCrewDrag } from "./js/sheet-edit.js";
   import { attachSuggest } from "./js/combobox.js";
   import { loadNameRequests, loadPendingDates, requestIndex, wireDeptEdit, wireReview } from "./js/name-requests.js";
+  import { loadStatusRequests } from "./js/status-requests.js";
   import { openDailySheet } from "./js/daily-sheet.js";
   import { openDailyReport } from "./js/daily-report.js";
 
@@ -252,7 +254,7 @@
     // ฝ่าย FM/RO/LM/AH (migration_72): ดูอย่างเดียว · คลิกชื่อในตำแหน่งตัวเองเพื่อขอแก้ → ผู้วางแผนอนุมัติ
     const dept = deptOf(profile);
     let nreq = requestIndex([]);                 // คำขอแก้ชื่อที่ค้างของวันที่ดูอยู่
-    if (dept) document.querySelectorAll('#dayLink, .home-head a[href="status.html"]').forEach((a) => { a.hidden = true; });
+    if (dept) document.querySelectorAll(`#dayLink${dept === "FM" ? "" : ', .home-head a[href="status.html"]'}`).forEach((a) => { a.hidden = true; });
     const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
     const TH_MONTH = ["มกราคม","กุมภาพันธ์","มีนาคม","เมษายน","พฤษภาคม","มิถุนายน",
@@ -477,13 +479,15 @@
     // ผู้วางแผน: วันที่มีคำขอแก้ชื่อค้าง → ป้ายใต้หัวข้อ คลิกเพื่อไปวันนั้น
     async function renderReqBar() {
       const bar = document.getElementById("nreqBar");
-      const dates = planner ? await loadPendingDates() : [];
-      bar.hidden = !dates.length;
-      if (!dates.length) return;
-      bar.innerHTML = `คำขอแก้ชื่อรออนุมัติ ${dates.reduce((a, d) => a + d.n, 0)} รายการ: ` + dates.map((d) => {
+      const [dates, sreqs] = planner ? await Promise.all([loadPendingDates(), loadStatusRequests()]) : [[], []];
+      bar.hidden = !dates.length && !sreqs.length;
+      if (bar.hidden) return;
+      // คำขอแก้สถานภาพ บ. จากฝ่าย FM (migration_73) → ไปอนุมัติที่หน้าสถานภาพเครื่อง
+      const st = sreqs.length ? `<a class="sq" href="status.html">คำขอแก้สถานภาพ บ. ${sreqs.length} รายการ →</a>` : "";
+      bar.innerHTML = (dates.length ? `คำขอแก้ชื่อรออนุมัติ ${dates.reduce((a, d) => a + d.n, 0)} รายการ: ` + dates.map((d) => {
         const [y, mo, da] = d.date.split("-").map(Number);
         return `<button type="button" class="${d.date === date ? "on" : ""}" data-go="${d.date}">${shortTH(new Date(y, mo - 1, da))} (${d.n})</button>`;
-      }).join(" ") + ` <span class="muted">· คลิกช่องสีแดงบนการ์ดเพื่ออนุมัติ</span>`;
+      }).join(" ") + ` <span class="muted">· คลิกช่องสีแดงบนการ์ดเพื่ออนุมัติ</span>` : "") + (dates.length && st ? ` <span class="muted">·</span> ` : "") + st;
       bar.querySelectorAll("[data-go]").forEach((b) => b.addEventListener("click", () => {
         const [y, mo, da] = b.dataset.go.split("-").map(Number);
         setView(new Date(y, mo - 1, da)); refresh();

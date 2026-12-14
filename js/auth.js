@@ -45,7 +45,7 @@ export async function requireAuth(allowedRoles = []) {
     }
     return null;
   }
-  if (deptOf(profile) && !location.pathname.endsWith("home.html")) {   // ฝ่าย FM/RO/LM/AH เข้าได้แค่หน้าหลัก
+  if (deptOf(profile) && !deptPages(profile).includes(location.pathname.split("/").pop())) {   // ฝ่าย FM/RO/LM/AH เข้าได้แค่หน้าของฝ่าย
     location.replace("home.html");
     return null;
   }
@@ -63,3 +63,5 @@ export const isAdmin  = (p) => p && p.role === "admin";
 // ฝ่ายลูกเรือ (migration_72): เห็นแค่หน้าหลัก ดูอย่างเดียว · ขอแก้ชื่อในตำแหน่งตัวเองได้ → "FM" / "RO" / "LM" / "AH" หรือ null
 export const DEPT_ROLES = ["fm", "ro", "lm", "ah"];
 export const deptOf   = (p) => p && p.status === "active" && DEPT_ROLES.includes(p.role) ? p.role.toUpperCase() : null;
+// หน้าที่ฝ่ายเข้าได้ · FM เห็นหน้าสถานภาพ บ. ด้วย (ขอแก้ได้แบบรออนุมัติ — migration_73)
+export const deptPages = (p) => deptOf(p) === "FM" ? ["home.html", "status.html"] : ["home.html"];

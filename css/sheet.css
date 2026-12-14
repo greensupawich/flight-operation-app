@@ -99,6 +99,7 @@ table.fm td.c{text-align:center}
 .sheet .nreq,.acp-stby .nreq{background:#d64545!important;color:#fff!important;box-shadow:none!important;cursor:pointer;border-radius:2px}
 .crewgrid .nreq{display:block}
 .ced.nrq{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(400px,calc(100vw - 24px))}
+.ced.nrq.wide{width:min(600px,calc(100vw - 24px));max-height:calc(100vh - 40px);overflow:auto}
 .ced-bg.nrq-bg{background:rgba(10,14,20,.28)}
 .nrq-cur{font-weight:600;padding:2px 0 4px}
 .nrq-grid{display:grid;grid-template-columns:auto 1fr;gap:5px 12px;font-size:13.5px;align-items:baseline}
@@ -117,3 +118,16 @@ table.fm td.c{text-align:center}
 .sheet .ed-c.crew-drop{box-shadow:inset 0 0 0 1px var(--primary)!important;background:var(--primary-soft)}
 .sheet .ed-c.crew-over{box-shadow:inset 0 0 0 2px var(--accent)!important;background:var(--accent-soft)}
 body.crew-drag-on{user-select:none;-webkit-user-select:none;cursor:grabbing}
+
+/* กล่องเทียบคำขอแก้สถานภาพเครื่อง (js/status-requests.js · migration_73) */
+.srq-sec{border-top:1px solid var(--line);padding-top:8px;margin-top:8px}
+.srq-h{font-size:12px;font-weight:700;color:var(--ink);margin-bottom:5px}
+.srq-cols{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media(max-width:520px){ .srq-cols{grid-template-columns:1fr} }
+.srq-lb{font-size:11px;color:var(--muted);font-weight:600;margin-bottom:3px}
+.srq-pill{display:inline-block;font-family:"IBM Plex Mono",monospace;font-weight:700;font-size:12px;border-radius:5px;padding:1px 8px}
+.srq-note{font-size:12.5px;color:var(--muted)}
+.srq-list{margin:0;padding-inline-start:18px;font-size:12.5px;line-height:1.5}
+.srq-list .srq-del{text-decoration:line-through;color:var(--muted)}
+.srq-list .srq-add{color:var(--crit);font-weight:600}
+.srq-none{font-size:12.5px;color:var(--faint)}

@@ -12,6 +12,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bai+Jamjuree:wght@600;700&family=IBM+Plex+Sans+Thai:wght@400;500;600&family=IBM+Plex+Mono:wght@500;600&display=swap">
 <script src="js/theme.js"></script>
 <link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/sheet.css">
 <style>
   main .wrap{max-width:1560px}
   .legend{display:flex;gap:14px;flex-wrap:wrap;align-items:center;font-size:12.5px;color:var(--muted);margin-bottom:14px}
@@ -65,6 +66,18 @@
     background:var(--surface);color:var(--crit);cursor:pointer;font-weight:700}
   .ed-lbl{font-size:11.5px;color:var(--faint);font-weight:600;margin:10px 0 4px;text-transform:uppercase}
   .ed-actions{display:flex;gap:8px;margin-top:12px}
+  /* คำขอแก้ไขจากฝ่าย FM (migration_73) — ส่วนที่ขอแก้เป็นสีแดง · คลิกเพื่อดู/อนุมัติ */
+  .ac.has-sreq{border-color:#d64545}
+  .sreq-strip{display:block;width:100%;border:0;background:#d64545;color:#fff;font:inherit;font-size:12.5px;font-weight:600;
+              padding:6px 16px;text-align:start;cursor:pointer}
+  .sreq-strip:hover{background:#c13a3a}
+  .ac .sreq{background:#fbe3e3;box-shadow:inset 3px 0 0 #d64545;cursor:pointer}
+  :root[data-theme="dark"] .ac .sreq{background:#3a1d1d}
+  @media (prefers-color-scheme:dark){ :root:not([data-theme="light"]) .ac .sreq{background:#3a1d1d} }
+  .ac-sec{margin:0 -16px;padding:2px 16px 6px}
+  .sreq-bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12.5px;color:var(--crit);margin-bottom:12px}
+  .sreq-bar button{font:inherit;font-size:12px;border:1px solid var(--crit);color:var(--crit);background:var(--surface);border-radius:5px;padding:2px 8px;cursor:pointer}
+  .sreq-bar button.on{background:var(--crit);color:#fff}
 </style>
 </head>
 <body>
@@ -84,23 +97,32 @@
       <span><i class="sw" style="background:#E0A32B;color:#2a1e00">PMC</i>พร้อมบางภารกิจ</span>
       <span><i class="sw" style="background:#C0392B;color:#fff">NMC</i>ไม่พร้อมบิน</span>
     </div>
+    <div class="sreq-bar" id="sreqBar" hidden></div>
     <div class="histbar" id="histbar" hidden></div>
     <div class="ac-grid" id="grid"><div class="empty">กำลังโหลด…</div></div>
   </div>
 </main>
 
 <script type="module">
-  import { requireAuth, canPlan } from "./js/auth.js";
+  import { requireAuth, canPlan, deptOf } from "./js/auth.js";
+  import { loadStatusRequests, reqMatchesView, changedParts, requestStatusChange, cancelStatusRequest, openStatusReview, modeLabel } from "./js/status-requests.js";
+  import { who } from "./js/name-requests.js";
   import { renderTopbar } from "./js/ui.js";
   import { loadAircraft, setAircraftStatus, setAircraftStatusOn, loadRecentDiscrepancies, boardAsOf, boardAhead, clearAircraftPlan,
            loadDefects, saveDefects, loadChecks, saveChecks,
-           AC_STATUS, AC_STATUS_LABEL, AC_STATUS_COLORS, AC_STATUS_UI, AC_STATUS_UI_LABEL, statusParts, statusFields } from "./js/status.js";
+           AC_STATUS, AC_STATUS_LABEL, AC_STATUS_COLORS, AC_STATUS_UI, AC_STATUS_UI_LABEL, statusParts, statusFields, cleanDefect } from "./js/status.js";
   import { splitDefect } from "./js/missions.js";
 
   const profile = await requireAuth();
   if (profile) {
     renderTopbar(profile);
     const planner = canPlan(profile);
+    // ฝ่าย FM: แก้ได้แบบส่งคำขอ → ผู้วางแผนอนุมัติ (migration_73 · ผู้ใช้ขอ 14 ธ.ค. 69)
+    const fm = deptOf(profile) === "FM";
+    const canEdit = planner || fm;
+    let sreqs = [], acById = new Map();
+    const isToday = () => !curIsPast && !curIsFuture;
+    const sreqFor = (id) => sreqs.find((r) => r.aircraft_id === id && reqMatchesView(r, viewDate, isToday()));
     const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
     const TH_MON = ["ม.ค.","ก.พ.","มี.ค.","เม.ย.","พ.ค.","มิ.ย.","ก.ค.","ส.ค.","ก.ย.","ต.ค.","พ.ย.","ธ.ค."];
     const thDate = (s) => { if (!s) return "-"; const [y,m,d]=String(s).slice(0,10).split("-").map(Number); return `${d} ${TH_MON[m-1]} ${y+543}`; };
@@ -134,9 +156,14 @@
       const sp = statusParts(a.status, a.status_note);
       const defs = defMap.get(a.id) || [];
       const chks = chkMap.get(a.id) || [];
+      const r = sreqFor(a.id), ch = r ? changedParts(r) : {};
+      const red = (on) => on ? ` sreq" data-sreq="${r.id}" title="รออนุมัติ — คลิกเพื่อดู` : "";
       return `
-      <div class="ac s-${a.status}" data-id="${a.id}">
-        <div class="ac-head">
+      <div class="ac s-${a.status}${r ? " has-sreq" : ""}" data-id="${a.id}">
+        ${r ? `<button type="button" class="sreq-strip" data-sreq="${r.id}">${planner
+          ? `คำขอแก้ไขจาก ${esc(who(r))} · รออนุมัติ — คลิกเพื่อดู / อนุมัติ`
+          : "ส่งคำขอแก้ไขแล้ว · รออนุมัติ — คลิกเพื่อแก้ / ยกเลิกคำขอ"}</button>` : ""}
+        <div class="ac-head${red(ch.status)}">
           <div class="ac-id"><div class="type">${esc(a.type || "-")}</div><div class="tail">${esc(a.tail_number)}</div></div>
           ${badge(a)}
         </div>
@@ -145,19 +172,22 @@
           ${planned.has(a.id) ? `<div class="note" style="background:var(--primary-soft);color:var(--primary)">📅 ตั้งล่วงหน้า ณ ${thDate(planned.get(a.id))}</div>`
             : a.status_updated_at ? `<div class="updated">อัปเดตสถานภาพ: ${thDate(a.status_updated_at)}</div>` : ""}
 
+          <div class="ac-sec${red(ch.defects)}">
           <h4>รายการข้อขัดข้อง</h4>
           ${defs.length ? `<ol class="defs">${defs.map(d => `<li>${splitDefect(d).map(esc).join("<br>")}</li>`).join("")}</ol>`
                         : `<div class="none">✓ ไม่มี</div>`}
-
+          </div>
+          <div class="ac-sec${red(ch.checks)}">
           <h4>รายการเช็คตามวงรอบ</h4>
           ${chks.length ? `<div class="checks">${chks.map(c => `<div class="chk"><span class="nm">${esc(c.name)}</span><span class="due">${esc(c.due_text || "-")}</span></div>`).join("")}</div>`
                         : `<div class="none grey">— ยังไม่ระบุ —</div>`}
+          </div>
 
           <h4>ข้อขัดข้องหลังบิน · ล่าสุด</h4>
           ${flightsHTML(discMap.get(a.id))}
         </div>
-        ${planner ? `
-        <div class="ac-foot"><button class="btn sm" data-edit>${curIsPast ? (histLegacy ? "แก้ไขสถานภาพ (ย้อนหลัง)" : "แก้ไขสถานภาพ / ข้อขัดข้อง / รายการเช็ค (ย้อนหลัง)")
+        ${canEdit ? `
+        <div class="ac-foot"><button class="btn sm" data-edit>${fm ? (r ? "แก้คำขอที่ส่งไว้" : "ขอแก้ไขสถานภาพ / ข้อขัดข้อง / รายการเช็ค") + (curIsPast ? " (ย้อนหลัง)" : curIsFuture ? ` ล่วงหน้า ณ ${thDate(viewDate)}` : "") : curIsPast ? (histLegacy ? "แก้ไขสถานภาพ (ย้อนหลัง)" : "แก้ไขสถานภาพ / ข้อขัดข้อง / รายการเช็ค (ย้อนหลัง)")
             : curIsFuture ? `แก้ไขล่วงหน้า ณ ${thDate(viewDate)}` : "แก้ไขสถานภาพ / ข้อขัดข้อง / รายการเช็ค"}</button></div>
         <div class="ac-edit">
           ${curIsPast ? `<div class="note" style="background:var(--accent-soft);color:var(--warn)">กำลังแก้ย้อนหลัง ณ ${thDate(viewDate)} — ${histLegacy
@@ -176,10 +206,12 @@
           <div class="ed-lbl">รายการเช็คตามวงรอบ</div>
           <div data-checks></div>
           <button class="btn sm ghost" data-add-chk>+ เพิ่มรายการเช็ค</button>` : ""}
+          ${fm ? `<div class="note" style="margin-top:10px">ส่งแล้วข้อมูลยังไม่เปลี่ยน — ผู้วางแผนต้องอนุมัติก่อน · ระหว่างรอ ส่วนที่แก้เป็นสีแดง</div>` : ""}
           <div class="ed-actions">
-            <button class="btn sm primary" data-save>บันทึก</button>
+            <button class="btn sm primary" data-save>${fm ? "ส่งขออนุมัติ" : "บันทึก"}</button>
             <button class="btn sm ghost" data-cancel>ยกเลิก</button>
-            ${curIsFuture && planned.get(a.id) === viewDate ? `<button class="btn sm ghost" data-unplan style="margin-inline-start:auto;color:var(--crit)" title="ลบค่าที่ตั้งไว้ของวันนี้ → กลับไปยึดตามสถานภาพล่าสุดก่อนหน้า">ล้างค่าล่วงหน้า</button>` : ""}
+            ${fm && r ? `<button class="btn sm ghost" data-cancel-req style="margin-inline-start:auto;color:var(--crit)">ยกเลิกคำขอ</button>` : ""}
+            ${planner && curIsFuture && planned.get(a.id) === viewDate ? `<button class="btn sm ghost" data-unplan style="margin-inline-start:auto;color:var(--crit)" title="ลบค่าที่ตั้งไว้ของวันนี้ → กลับไปยึดตามสถานภาพล่าสุดก่อนหน้า">ล้างค่าล่วงหน้า</button>` : ""}
           </div>
         </div>` : ""}
       </div>`;
@@ -192,11 +224,30 @@
       const id = el.dataset.id;
       const editBtn = el.querySelector("[data-edit]");
       if (!editBtn) return;
+      const r = sreqFor(id), a = acById.get(id);
       editBtn.addEventListener("click", () => {
         const defsBox = el.querySelector("[data-defs]"), chksBox = el.querySelector("[data-checks]");
-        if (defsBox) defsBox.innerHTML = (defMap.get(id) || []).map(defRow).join("") || defRow();
-        if (chksBox) chksBox.innerHTML = (chkMap.get(id) || []).map(c => chkRow(c.name, c.due_text)).join("") || chkRow();
+        // FM มีคำขอค้าง → เปิดด้วยค่าที่ขอไว้ (แก้ต่อ/ส่งใหม่แทนของเดิม)
+        const src = fm && r ? { defs: r.new_defects || [], chks: r.new_checks || [] } : { defs: defMap.get(id) || [], chks: chkMap.get(id) || [] };
+        if (fm && r) {
+          const sp = statusParts(r.new_status, r.new_note);
+          el.querySelector("[data-f-status]").value = sp.st; el.querySelector("[data-f-note]").value = sp.note;
+        }
+        if (defsBox) defsBox.innerHTML = src.defs.map(defRow).join("") || defRow();
+        if (chksBox) chksBox.innerHTML = src.chks.map(c => chkRow(c.name, c.due_text || "")).join("") || chkRow();
         el.classList.add("editing");
+      });
+      // ส่วนสีแดง: ผู้วางแผน → เทียบ/อนุมัติ · FM → เปิดกล่องแก้คำขอ
+      el.querySelectorAll("[data-sreq]").forEach((x) => x.addEventListener("click", () => {
+        if (!r) return;
+        if (planner) openStatusReview(r, { tail: a?.tail_number || "", onSaved: refresh,
+          shown: { status: a?.status, note: a?.status_note, defects: defMap.get(id) || [], checks: chkMap.get(id) || [] } });
+        else if (!el.classList.contains("editing")) { editBtn.click(); el.querySelector(".ac-edit").scrollIntoView({ block: "nearest", behavior: "smooth" }); }
+      }));
+      el.querySelector("[data-cancel-req]")?.addEventListener("click", async () => {
+        if (!confirm("ยกเลิกคำขอแก้ไขของเครื่องนี้?")) return;
+        const err = await cancelStatusRequest(r.id);
+        if (err) alert("ยกเลิกไม่สำเร็จ: " + err.message); else refresh();
       });
       el.querySelector("[data-cancel]").addEventListener("click", () => el.classList.remove("editing"));
       el.querySelector("[data-add-def]")?.addEventListener("click", () => el.querySelector("[data-defs]").insertAdjacentHTML("beforeend", defRow()));
@@ -209,7 +260,11 @@
         const defs = [...el.querySelectorAll("[data-def]")].map(i => i.value.trim()).filter(Boolean);
         const chks = [...el.querySelectorAll("[data-checks] .ed-row")].map(r => ({
           name: r.querySelector("[data-cname]").value, due_text: r.querySelector("[data-cdue]").value })).filter(c => c.name.trim());
-        if (curIsPast || curIsFuture) {      // แก้ย้อนหลัง / ล่วงหน้า → เขียนประวัติของวันนั้น (ไม่แตะข้อมูลปัจจุบัน)
+        if (fm) {                            // FM → ส่งคำขอ (ข้อมูลจริงเปลี่ยนเมื่อผู้วางแผนอนุมัติ)
+          err = await requestStatusChange({ aircraftId: id, mode: curIsPast ? "past" : curIsFuture ? "future" : "current", date: viewDate,
+            old: { status: a.status, note: a.status_note, defects: defMap.get(id) || [], checks: chkMap.get(id) || [] },
+            next: { status, note, defects: defs.map(cleanDefect).filter(Boolean), checks: chks } });
+        } else if (curIsPast || curIsFuture) {      // แก้ย้อนหลัง / ล่วงหน้า → เขียนประวัติของวันนั้น (ไม่แตะข้อมูลปัจจุบัน)
           err = curIsPast && histLegacy ? await setAircraftStatusOn(id, viewDate, status, note)
                            : await setAircraftStatusOn(id, viewDate, status, note, defs, chks);
         } else {
@@ -227,7 +282,9 @@
 
     async function refresh() {
       curIsPast = viewDate < todayStr(); curIsFuture = viewDate > todayStr(); planned = new Map();
-      let [list, disc, defs, chks] = await Promise.all([loadAircraft(), loadRecentDiscrepancies(), loadDefects(), loadChecks()]);
+      let [list, disc, defs, chks, reqs] = await Promise.all([loadAircraft(), loadRecentDiscrepancies(), loadDefects(), loadChecks(),
+                                                            canEdit ? loadStatusRequests() : []]);
+      sreqs = reqs;
       defMap = defs; chkMap = chks;
       let histMissing = 0;
       if (curIsPast) {      // ทั้งแผง ณ วันนั้น (migration_54) · ยังไม่รัน → ย้อนได้เฉพาะสถานภาพ
@@ -239,14 +296,16 @@
         list = h.aircraft; defMap = h.defMap; chkMap = h.chkMap; planned = h.planned;
       }
       discMap = disc;
+      acById = new Map(list.map((a) => [a.id, a]));
+      renderSreqBar(list);
       const cnt = { FMC:0, PMC:0, NMC:0 };
       list.forEach(a => cnt[a.status] = (cnt[a.status]||0)+1);
       const nmcsN = list.filter(a => statusParts(a.status, a.status_note).st === "NMCS").length;
       const bar = document.getElementById("histbar");
-      if (curIsFuture) { bar.hidden = false; bar.textContent = `กำลังดู/แก้สถานภาพล่วงหน้า ณ ${thDate(viewDate)} (ใช้กับกระดานจัดบินวันที่ ${thDate(addDaysStr(viewDate, 1))}) · ${planner ? "แก้ไขได้" : "อ่านอย่างเดียว"}`
+      if (curIsFuture) { bar.hidden = false; bar.textContent = `กำลังดู/แก้สถานภาพล่วงหน้า ณ ${thDate(viewDate)} (ใช้กับกระดานจัดบินวันที่ ${thDate(addDaysStr(viewDate, 1))}) · ${planner ? "แก้ไขได้" : fm ? "ส่งคำขอแก้ไขได้" : "อ่านอย่างเดียว"}`
         + ` · ตั้งล่วงหน้าไว้ ${planned.size} เครื่อง — เครื่องที่ไม่ได้ตั้ง ยึดตามสถานภาพล่าสุด`; }
       else if (!curIsPast) bar.hidden = true;
-      else { bar.hidden = false; bar.textContent = `กำลังดู/แก้สถานภาพย้อนหลัง ณ ${thDate(viewDate)} · ${planner ? "แก้ไขได้" : "อ่านอย่างเดียว"}`
+      else { bar.hidden = false; bar.textContent = `กำลังดู/แก้สถานภาพย้อนหลัง ณ ${thDate(viewDate)} · ${planner ? "แก้ไขได้" : fm ? "ส่งคำขอแก้ไขได้" : "อ่านอย่างเดียว"}`
         + (histMissing ? ` · ${histMissing >= list.length ? "ไม่มีประวัติของวันนี้" : `${histMissing} เครื่องไม่มีประวัติ`} — แสดงข้อมูลปัจจุบัน` : "")
         + (histLegacy ? " · ข้อขัดข้อง/เช็คเป็นข้อมูลปัจจุบัน" : ""); }
       document.getElementById("sub").textContent = list.length
@@ -254,6 +313,20 @@
       const grid = document.getElementById("grid");
       grid.innerHTML = list.length ? list.map(card).join("") : `<div class="empty" style="grid-column:1/-1">ยังไม่มีเครื่องในระบบ</div>`;
       grid.querySelectorAll(".ac").forEach(wireCard);
+    }
+
+    // คำขอที่ค้างทุกวัน → ป้ายบนสุด คลิกเพื่อไปวันนั้น (ผู้วางแผน + FM)
+    function renderSreqBar(list) {
+      const bar = document.getElementById("sreqBar");
+      bar.hidden = !sreqs.length;
+      if (!sreqs.length) return;
+      const tail = (id) => (list.find((a) => a.id === id)?.tail_number || "").slice(-3);
+      bar.innerHTML = `คำขอแก้สถานภาพรออนุมัติ ${sreqs.length} รายการ:` + sreqs.map((r) =>
+        `<button type="button" class="${reqMatchesView(r, viewDate, isToday()) ? "on" : ""}" data-go="${r.mode === "current" ? todayStr() : r.target_date}">${esc(tail(r.aircraft_id))} · ${esc(modeLabel(r))}</button>`).join("")
+        + (planner ? `<span class="muted">· คลิกส่วนสีแดงบนการ์ดเพื่ออนุมัติ</span>` : "");
+      bar.querySelectorAll("[data-go]").forEach((b) => b.addEventListener("click", () => {
+        viewDate = b.dataset.go; dp.value = viewDate; document.getElementById("histbar").hidden = true; refresh();
+      }));
     }
 
     const dp = document.getElementById("datePick");

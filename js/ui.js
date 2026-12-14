@@ -1,7 +1,7 @@
 // =====================================================================
 //  ui.js — ส่วนประกอบหน้าจอที่ใช้ร่วมกัน (แถบเมนูด้านบน)
 // =====================================================================
-import { signOut, canPlan, isAdmin, deptOf } from "./auth.js";
+import { signOut, canPlan, isAdmin, deptOf, deptPages } from "./auth.js";
 import { DB_ENV, supabase } from "./supabase.js";
 import { esc as escHtml } from "./esc.js";
 import "./fit-width.js";                                                    // จอคอม: ตารางกว้างย่อให้พอดี
@@ -35,10 +35,10 @@ const ENV_BADGE = {
 // วาดแถบเมนู แล้วเสียบไว้บนสุดของ body
 export function renderTopbar(profile) {
   const here = location.pathname.split("/").pop() || "dashboard.html";
-  const dept = deptOf(profile);                    // ฝ่าย FM/RO/LM/AH → เมนูมีแค่หน้าหลัก (migration_72)
-  if (dept && here !== "home.html") { location.replace("home.html"); return; }
+  const dept = deptOf(profile);                    // ฝ่าย FM/RO/LM/AH → เมนูมีแค่หน้าของฝ่าย (หน้าหลัก · FM + สถานภาพเครื่อง)
+  if (dept && !deptPages(profile).includes(here)) { location.replace("home.html"); return; }
   const links = LINKS
-    .filter((l) => !dept || l.href === "home.html")
+    .filter((l) => !dept || deptPages(profile).includes(l.href))
     .filter((l) => (!l.adminOnly || isAdmin(profile)) && (!l.plannerOnly || canPlan(profile)))
     .filter((l) => !l.guideOnly || guideOk(profile) === true)
     .map((l) => l.external

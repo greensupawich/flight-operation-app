@@ -45,15 +45,15 @@ export function requestIndex(reqs) {
   return { of, byId: new Map(reqs.map((r) => [r.id, r])) };
 }
 
-const who = (r) => [r.requester?.rank, r.requester?.full_name].filter(Boolean).join(" ") || "ผู้ใช้";
-const when = (t) => new Date(t).toLocaleString("th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+export const who = (r) => [r.requester?.rank, r.requester?.full_name].filter(Boolean).join(" ") || "ผู้ใช้";
+export const when = (t) => new Date(t).toLocaleString("th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
 // ---------- กล่องกลางจอ (ใช้คลาส .ced ชุดเดียวกับกล่องแก้ช่อง) ----------
-function modal(title, sub, bodyHTML, footHTML) {
+export function modal(title, sub, bodyHTML, footHTML, { wide = false } = {}) {
   const bg = document.createElement("div");
   bg.className = "ced-bg nrq-bg";
   const box = document.createElement("div");
-  box.className = "ced nrq";
+  box.className = "ced nrq" + (wide ? " wide" : "");
   box.setAttribute("role", "dialog");
   box.innerHTML = `
     <div class="ced-h"><b>${esc(title)}</b><span class="ced-k">${esc(sub || "")}</span></div>
