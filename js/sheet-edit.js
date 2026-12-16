@@ -10,6 +10,7 @@
 import { supabase } from "./supabase.js";
 import { PILOT_ROLES, OTHER_ROLES, QUALS, qualStyle, reportOf, esc, parsePoc, pocFields, parseMissionNames, missionNameField } from "./missions.js";
 import { attachCombo, comboHTML } from "./combobox.js";
+import { confirmPlan } from "./plan-check.js";
 
 // คอลัมน์ที่แก้ได้ → ชื่อที่แสดง · NULLABLE = เก็บ null เมื่อว่าง (เหมือนฟอร์มภารกิจ)
 const FIELDS = {
@@ -231,7 +232,7 @@ export function wireSheetEdit(container, { getMission, roster = [], onSaved }) {
       <label class="ced-l">ชื่อ</label>
       <div data-name></div>
       ${reported ? `<div class="ced-note warn">ภารกิจนี้รายงานหลังบินแล้ว — เปลี่ยนนักบิน ชม.บินจะย้ายไปคนใหม่อัตโนมัติ</div>` : ""}`, {
-      onSave: () => {
+      onSave: async () => {
         if (FIELDS[role]) {                                    // ผอ.เดินทาง / น.เอกสาร → ช่องใน missions
           const v = text.trim();
           return v ? updateMission(m, { [role]: v }) : { message: "กรอกชื่อ" };
@@ -245,6 +246,9 @@ export function wireSheetEdit(container, { getMission, roster = [], onSaved }) {
         else row = { position: role, crew_name: name, crew_member_id: isPilot(role) && pick ? pick.id : null };
         if (c && row.position === c.position && row.crew_name === c.crew_name
               && (row.crew_member_id || null) === (c.crew_member_id || null)) return null;
+        // คนที่จัดเพิ่ม/เปลี่ยนเข้ามา → เตือนถ้าไม่ว่างหรือมีภารกิจอื่นวันนั้น (แค่เปลี่ยนหน้าที่ = ไม่ถามซ้ำ)
+        if (row.crew_member_id && row.crew_member_id !== c?.crew_member_id
+            && !(await confirmPlan({ date: m.mission_date, missionId: m.id, crew: [row] }))) return false;
         return writeCrew(m, c, row);
       },
       onDelete: c ? () => (confirm(`ถอด ${c.crew_name} ออกจากภารกิจนี้?`) ? writeCrew(m, c, null) : false) : null,

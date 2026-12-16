@@ -20,7 +20,7 @@ export const DUTY_OFF_NOTE = "น.จัดบิน";
 export async function loadUnavailableOn(date) {
   const [y, m, d] = date.split("-").map(Number), t = new Date(y, m - 1, d + 1);
   const next = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`;
-  const [{ data }, { data: note }, { data: crew }] = await Promise.all([
+  const [{ data, error }, { data: note, error: e2 }, { data: crew, error: e3 }] = await Promise.all([
     supabase.from("crew_unavailable").select("crew_member_id,note,crew_members(code,full_name,position)").eq("off_date", date),
     supabase.from("day_notes").select("duty_officer").eq("log_date", next).maybeSingle(),
     supabase.from("crew_members").select("id,code,full_name,position").eq("active", true),
@@ -34,6 +34,7 @@ export async function loadUnavailableOn(date) {
     else list.push({ crew_member_id: c.id, note: DUTY_OFF_NOTE, duty: true, manual: false,
                      crew_members: { code: c.code, full_name: c.full_name, position: c.position } });
   }
+  list.error = error || e2 || e3 || null;        // ให้ผู้เรียกรู้ว่ารายชื่ออาจไม่ครบ (js/plan-check.js)
   return list.sort((a, b) => String(a.crew_members?.code).localeCompare(String(b.crew_members?.code)));
 }
 

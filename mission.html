@@ -162,6 +162,7 @@
   import { attachCombo } from "./js/combobox.js";
   import { requireAuth, canPlan } from "./js/auth.js";
   import { renderTopbar } from "./js/ui.js";
+  import { confirmPlan } from "./js/plan-check.js";
   import { getMission, saveMission, loadAircraft, loadCrewRoster, acLabel,
            KINDS, DEFAULT_KIND, KIND_COLORS, QUALS, qualStyle, PILOT_ROLES, OTHER_ROLES, DEFAULT_CREW_SLOTS, esc, parsePoc, pocFields, parseMissionNames, missionNameField, STBY_DEFAULT_NAME } from "./js/missions.js";
 
@@ -171,7 +172,8 @@
     if (!canPlan(profile)) { alert("คุณไม่มีสิทธิ์แก้ไขภารกิจ"); location.href = "dashboard.html"; }
 
     const q = new URLSearchParams(location.search);
-    const missionId = q.get("id");
+    let missionId = q.get("id");
+    const newId = crypto.randomUUID?.();            // เลขภารกิจใหม่ (ถ้าสร้าง) — กดบันทึกซ้ำได้แถวเดิม
     const presetDate = q.get("date");
 
     // ---- ชนิดภารกิจ ----
@@ -407,11 +409,13 @@
     // ---- โหลดข้อมูลเดิม (โหมดแก้ไข) ----
     const $ = (id) => document.getElementById(id);
     let loadedVersion = null;                       // กันบันทึกทับ (migration_59)
+    let loaded = null;                              // ค่าตอนเปิดฟอร์ม — เตือนเฉพาะคน/เครื่องที่จัดเพิ่ม
     if (missionId) {
       document.getElementById("title").textContent = "แก้ไขภารกิจ";
       const m = await getMission(missionId);
       if (m) {
         loadedVersion = m.version ?? null;
+        loaded = { date: m.mission_date, aircraft: m.aircraft_id, crew: new Set((m.mission_crew || []).map((c) => c.crew_member_id)) };
         $("f_date").value = m.mission_date || ""; fillAircraft(m.aircraft_id);
         $("f_callsign").value = m.callsign || ""; $("f_kind").value = KINDS[m.kind] ? m.kind : DEFAULT_KIND;
         names = parseMissionNames(m); if (!names.length) names = [""];
@@ -433,6 +437,9 @@
           if (PILOT_ROLES.includes(role)) pilots.push({ role, name: c.crew_name || "", crew_member_id: c.crew_member_id || null });
           else if (OTHER_ROLES.includes(role)) others[role].push(c.crew_name || "");
         });
+      } else {                                      // โหลดไม่ได้ → ห้ามบันทึกฟอร์มเปล่าทับของเดิม
+        $("save").disabled = true;
+        $("err").textContent = "โหลดภารกิจไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วโหลดหน้านี้ใหม่";
       }
     } else {
       $("f_date").value = presetDate || new Date().toISOString().slice(0,10);
@@ -504,12 +511,27 @@
       }
 
       const btn = document.getElementById("save");
-      btn.disabled = true; btn.textContent = "กำลังบันทึก…";
-      const res = await saveMission(missionId, fields, crew, loadedVersion);
-      btn.disabled = false; btn.textContent = "บันทึกภารกิจ";
+      const idle = () => { btn.disabled = false; btn.textContent = "บันทึกภารกิจ"; };
+      // คนไม่ว่าง / ซ้ำวัน / เครื่อง NMC → เตือนก่อน (เปลี่ยนวัน = ตรวจใหม่ทั้งหมด)
+      const sameDay = loaded?.date === fields.mission_date;
+      btn.disabled = true; btn.textContent = "กำลังตรวจ…";
+      if (!(await confirmPlan({ date: fields.mission_date, missionId,
+            crew: crew.filter((c) => !(sameDay && loaded.crew.has(c.crew_member_id))),
+            aircraftId: sameDay && loaded.aircraft === fields.aircraft_id ? null : fields.aircraft_id }))) return idle();
+
+      btn.textContent = "กำลังบันทึก…";
+      const res = await saveMission(missionId, fields, crew, loadedVersion, newId);
+      idle();
       if (res.stale) {
         err.textContent = "ยังไม่ได้บันทึก: มีคนแก้ภารกิจนี้ (หรือลูกเรือ) ไปก่อนแล้ว";
         if (confirm("มีคนแก้ภารกิจนี้ไปก่อนแล้ว — ยังไม่ได้บันทึกของคุณ\n\nกด OK เพื่อโหลดข้อมูลล่าสุด (สิ่งที่คุณแก้ในฟอร์มจะหายไป)\nกด Cancel เพื่อคงฟอร์มไว้ก่อน (จดสิ่งที่แก้ไว้ แล้วโหลดหน้าใหม่)")) location.reload();
+        return;
+      }
+      if (res.error && res.id) {                    // ตัวภารกิจเข้าแล้ว ลูกเรือยังไม่เข้า → กดซ้ำ/โหลดหน้าใหม่ = แก้แถวเดิม
+        missionId = res.id; loadedVersion = res.version;
+        loaded = { date: fields.mission_date, aircraft: fields.aircraft_id, crew: new Set(crew.map((c) => c.crew_member_id)) };   // ยืนยันไปแล้ว ไม่ถามซ้ำ
+        history.replaceState(null, "", `mission.html?id=${res.id}`);
+        err.textContent = "บันทึกภารกิจแล้ว แต่ลูกเรือยังไม่เข้า กดบันทึกอีกครั้ง (ไม่เกิดภารกิจซ้ำ): " + res.error.message;
         return;
       }
       if (res.error) { err.textContent = "บันทึกไม่สำเร็จ: " + res.error.message; return; }

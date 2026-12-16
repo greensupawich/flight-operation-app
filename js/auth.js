@@ -20,14 +20,31 @@ export async function signOut() {
 
 // ---------- ดึง session + profile ปัจจุบัน ----------
 export async function getCurrentProfile() {
-  const { data: { session } } = await supabase.auth.getSession();
-  if (!session) return null;
-  const { data: profile } = await supabase
+  const { data: { session }, error: sErr } = await supabase.auth.getSession();
+  if (!session) return sErr?.name === "AuthRetryableFetchError" ? accountLoadFailed(sErr) : null;   // ต่ออายุ session ไม่ได้เพราะเน็ต ≠ ยังไม่ล็อกอิน
+  const { data: profile, error } = await supabase
     .from("profiles")
     .select("*")
     .eq("id", session.user.id)
     .single();
+  if (error && error.code !== "PGRST116") return accountLoadFailed(error);     // PGRST116 = ไม่มีแถว (บัญชีใหม่จริง) · อื่น ๆ = โหลดไม่สำเร็จ
   return profile || { id: session.user.id, email: session.user.email, status: "pending", role: "viewer" };
+}
+
+// โหลดบัญชีไม่สำเร็จ (เน็ตหลุด / ฐานตอบผิดพลาด) → บอกตรง ๆ ให้ลองใหม่ ไม่ใช่ส่งไปหน้าขอใช้งาน
+//  คืน promise ที่ไม่จบ = หยุดโค้ดของหน้านั้นไว้ (ทุกหน้า await ฟังก์ชันนี้ก่อนทำอย่างอื่น)
+function accountLoadFailed(error) {
+  console.error("โหลดบัญชีไม่สำเร็จ:", error);
+  document.body.innerHTML = `<div class="center-screen"><div class="auth-card" role="alert">
+    <h1>เชื่อมต่อไม่ได้</h1>
+    <p>โหลดข้อมูลบัญชีไม่สำเร็จ สิทธิ์ของคุณยังอยู่เหมือนเดิม<br>ตรวจอินเทอร์เน็ตแล้วลองใหม่</p>
+    <div style="display:flex;gap:8px;justify-content:center">
+      <button class="btn primary" id="accRetry">ลองใหม่</button>
+      <button class="btn ghost" id="accOut">ออกจากระบบ</button>
+    </div></div></div>`;
+  document.getElementById("accRetry").addEventListener("click", () => location.reload());
+  document.getElementById("accOut").addEventListener("click", signOut);
+  return new Promise(() => {});
 }
 
 // ---------- ยามเฝ้าหน้า: เรียกที่ต้นทุกหน้า (ยกเว้น index) ----------

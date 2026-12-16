@@ -93,7 +93,7 @@
   import { loadRoster, loadUnavailableOn, clearUnavailable, setUnavailableRange,
            findOffBlock, clearUnavailableDays } from "./js/availability.js";
   import { renderTopbar } from "./js/ui.js";
-  import { loadMissionsByDate, esc, loadCrewRoster } from "./js/missions.js";
+  import { loadMissionsByDate, showLoadError, esc, loadCrewRoster } from "./js/missions.js";
   import { wireSheetEdit, wireCrewDrag } from "./js/sheet-edit.js";
   import { sheetHTML, orderMissions, hasCustomOrder, wireReorder, resetOrder, wireSheetDelete } from "./js/mission-sheet.js";
 
@@ -229,7 +229,13 @@
       const box = document.getElementById("sheets");
       if (!loadedOnce) box.innerHTML = `<div class="empty">กำลังโหลด…</div>`;   // หลังแก้ช่อง → วาดทับเลย ไม่กระพริบ
       // ลำดับที่ผู้วางแผนจัดเอง หรือเรียงตาม T/O (T/O ไม่ใช่เวลา เช่น STBY อยู่ท้าย)
-      const list = orderMissions(await loadMissionsByDate(date));
+      let list;
+      try { list = orderMissions(await loadMissionsByDate(date)); }
+      catch {
+        lastList = []; loadedOnce = false;
+        document.getElementById("sub").textContent = "โหลดภารกิจไม่สำเร็จ";
+        return showLoadError(box, refresh);
+      }
       lastList = list; loadedOnce = true;
       const custom = hasCustomOrder(list);
       const sub = document.getElementById("sub");

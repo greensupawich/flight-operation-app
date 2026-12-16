@@ -230,7 +230,7 @@
 <script type="module">
   import { getCurrentProfile, canPlan, deptOf } from "./js/auth.js";
   import { renderTopbar } from "./js/ui.js";
-  import { loadMissionsByDate, reportOf, loadCrewRoster, DEFAULT_CREW_SLOTS, stbyLabel, fmtPhone, fmtPhonesIn, splitDefect, qualStyle } from "./js/missions.js";
+  import { loadMissionsByDate, showLoadError, reportOf, loadCrewRoster, DEFAULT_CREW_SLOTS, stbyLabel, fmtPhone, fmtPhonesIn, splitDefect, qualStyle } from "./js/missions.js";
   import { sheetHTML, orderMissions, hasCustomOrder, wireReorder, resetOrder, wireSheetDelete } from "./js/mission-sheet.js";
   import { loadAircraft, loadDefects, loadChecks, boardAsOf, boardAhead } from "./js/status.js";
   import { supabase } from "./js/supabase.js";
@@ -514,12 +514,25 @@
       }
       return { day, missions: all, aircraft, defMap, chkMap, noteToday, noteNext, hist, asOf, plan };
     }
+    let refreshSeq = 0;           // กดเปลี่ยนวันเร็ว ๆ → ใช้เฉพาะผลของวันล่าสุด
     async function refresh() {
+      const my = ++refreshSeq;
       updateHeader();
       const box = document.getElementById("sheets");
-      const b = await loadBoard(view);
+      let b;
+      try { b = await loadBoard(view); }
+      catch (e) {
+        if (my !== refreshSeq) return;
+        lastData = null;          // ไม่ให้ปุ่มรายงาน/Export ใช้ข้อมูลของวันก่อนหน้า
+        document.getElementById("sub").textContent = "โหลดภารกิจไม่สำเร็จ";
+        document.getElementById("acp").innerHTML = `<div class="acp-empty">โหลดไม่สำเร็จ</div>`;
+        showLoadError(box, refresh);
+        return fitWidth();
+      }
       const { missions: all, aircraft, defMap, chkMap, noteToday, noteNext } = b;
-      nreq = requestIndex(planner || dept ? await loadNameRequests(all.map((m) => m.id)) : []);
+      const reqs = planner || dept ? await loadNameRequests(all.map((m) => m.id)) : [];
+      if (my !== refreshSeq) return;
+      nreq = requestIndex(reqs);
       renderReqBar();
       acDay = b.asOf; histInfo = b.hist; planInfo = b.plan;
       // ช่อง STBY ล่างแผงสถานภาพ = เฉพาะชนิด "stby" อันสุดท้าย (สร้างล่าสุด) · STBY เดโชชัย / STBY (ภารกิจ) วางเป็นการ์ดเหมือนภารกิจปกติ

@@ -111,13 +111,23 @@ export async function loadMonthUnreported(year, month /* 0-11 */) {
 }
 
 // ---------- ภารกิจทั้งหมดของวันหนึ่ง (พร้อมลูกเรือ) ----------
+//  โหลดไม่สำเร็จ → throw (ไม่คืน [] — หน้าจอจะขึ้นว่าไม่มีภารกิจ แล้วผู้วางแผนสร้างซ้ำ)
 export async function loadMissionsByDate(dateStr) {
   const { data, error } = await supabase
     .from("missions").select(MISSION_SELECT)
     .eq("mission_date", dateStr)
     .order("created_at", { ascending: true });
-  if (error) { console.error(error); return []; }
+  if (error) { console.error(error); throw new Error("โหลดภารกิจไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วลองใหม่"); }
   return (data || []).filter((m) => !pendingDel.has(m.id));      // ที่กำลังรอลบ (กดเลิกทำได้) ไม่แสดง
+}
+
+// กล่องแทนการ์ดเมื่อโหลดภารกิจไม่สำเร็จ (หน้าหลัก / หน้าวัน)
+export function showLoadError(box, retry) {
+  box.innerHTML = `<div class="empty" style="grid-column:1/-1" role="alert">
+    <b style="display:block;color:var(--crit);font-size:16px;margin-bottom:6px">โหลดภารกิจไม่สำเร็จ</b>
+    วันนี้อาจมีภารกิจอยู่แล้ว อย่าเพิ่งเพิ่มใหม่ ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง
+    <div style="margin-top:14px"><button type="button" class="btn sm primary">ลองใหม่</button></div></div>`;
+  box.querySelector("button").addEventListener("click", (e) => { e.target.disabled = true; e.target.textContent = "กำลังโหลด…"; retry(); });
 }
 
 export async function getMission(id) {
@@ -144,24 +154,29 @@ async function lateColsOk() {
 
 const STALE_MSG = "มีคนแก้ภารกิจนี้ไปก่อนแล้ว";
 // version = เลขเวอร์ชันตอนเปิดฟอร์ม (migration_59) · ไม่ตรงกับในฐาน = มีคนแก้ภารกิจ/ลูกเรือไปก่อน → ไม่บันทึกทับ
-export async function saveMission(id, fields, crew, version = null) {
+// newId = เลขภารกิจที่ฟอร์มสุ่มไว้ล่วงหน้า (ภารกิจใหม่) → กดบันทึกซ้ำหลังผิดพลาดกลางทาง ได้แถวเดิม ไม่เกิดภารกิจซ้ำ
+// คืน { id, version } · ล้มหลังบันทึกตัวภารกิจแล้ว → { error, id, version } ให้ฟอร์มใช้แก้แถวเดิมต่อ
+export async function saveMission(id, fields, crew, version = null, newId = undefined) {
   const { data: { session } } = await supabase.auth.getSession();
   let missionId = id;
   const ok = await lateColsOk();
   fields = { ...fields };
   LATE_COLS.forEach((c) => { if (!fields[c] && !ok[c]) delete fields[c]; });
 
-  if (missionId) {
+  if (!missionId) {
+    const { data, error } = await supabase.from("missions")
+      .insert({ ...(newId ? { id: newId } : {}), ...fields, created_by: session?.user?.id }).select("*").single();
+    if (!error) { missionId = data.id; version = data.version ?? null; }
+    else if (newId && error.code === "23505") { id = missionId = newId; version = 0; }   // รอบก่อนบันทึกเข้าแล้วแต่คำตอบหายกลางทาง → แก้แถวเดิม (เวอร์ชันแรก = 0)
+    else return { error };
+  }
+  if (id) {
     let q = supabase.from("missions").update(fields).eq("id", missionId);
     if (version != null) q = q.eq("version", version);
-    const { data, error } = await q.select("id");
+    const { data, error } = await q.select("*");
     if (error) return { error };
     if (!data?.length) return { error: { message: STALE_MSG }, stale: true };
-  } else {
-    const { data, error } = await supabase.from("missions")
-      .insert({ ...fields, created_by: session?.user?.id }).select("id").single();
-    if (error) return { error };
-    missionId = data.id;
+    version = data[0].version ?? null;
   }
 
   // แทนที่ลูกเรือทั้งชุด — ลบ+ใส่ในคำสั่งเดียวที่ฐานข้อมูล (migration_58) · ล้ม = ลูกเรือเดิมยังอยู่ครบ
@@ -173,8 +188,7 @@ export async function saveMission(id, fields, crew, version = null) {
       crew_member_id: c.crew_member_id || null,
     }));
   const { error } = await supabase.rpc("replace_mission_crew", { p_mission: missionId, p_crew: rows });
-  if (error) return { error, id: missionId };
-  return { id: missionId };
+  return error ? { error, id: missionId, version } : { id: missionId, version };
 }
 
 export async function deleteMission(id) {
