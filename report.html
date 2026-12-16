@@ -93,6 +93,10 @@
            resize:vertical;background:var(--surface-2);white-space:pre-wrap}
   .sum-actions{display:flex;gap:10px;align-items:center;margin-top:8px;flex-wrap:wrap}
   .msg.ok{color:var(--good)} .msg.err{color:var(--crit)}
+  .wrap.loading>:not(.page-head){display:none!important}   /* โหลดไม่ครบ = ยังไม่ให้กรอก (ค่าที่โหลดมาจะทับ) */
+  .panel[inert]{opacity:.6}                            /* ระหว่างบันทึก */
+  #conflict{border-color:var(--crit);margin-bottom:16px}
+  #conflict p{font-size:13.5px;line-height:1.6;margin:0 0 12px}
   /* ---- รายงานอันตราย (safety) ---- */
   .safety-meta{flex-wrap:wrap;gap:16px}
   .safety-item{display:grid;grid-template-columns:110px 1fr 34px;gap:8px;align-items:start;
@@ -116,7 +120,7 @@
 </head>
 <body>
 <main>
-  <div class="wrap" style="max-width:780px">
+  <div class="wrap loading" style="max-width:780px">
     <div class="page-head">
       <h1>รายงานหลังบิน</h1>
       <div class="sub" id="sub">กำลังโหลด…</div>
@@ -220,6 +224,17 @@
       <span class="msg" id="msg"></span>
     </div>
 
+    <!-- มีคนบันทึกก่อน → หยุดไว้ ไม่เขียนทับ -->
+    <div class="panel" id="conflict" role="alert" hidden>
+      <h3>ยังไม่ได้บันทึก: มีคนแก้รายงานนี้หลังจากคุณเปิดหน้านี้</h3>
+      <p>ส่วนที่เปลี่ยน: <b id="conflictParts"></b><br>
+        สิ่งที่คุณกรอกยังอยู่ในหน้านี้ เปิดข้อมูลล่าสุดในแท็บใหม่แล้วกรอกส่วนของคุณเพิ่มที่นั่น</p>
+      <div class="sum-actions" style="margin-top:0">
+        <a class="btn primary" id="conflictOpen" target="_blank">เปิดข้อมูลล่าสุดในแท็บใหม่</a>
+        <button class="btn ghost" id="conflictReload">โหลดหน้านี้ใหม่</button>
+      </div>
+    </div>
+
     <!-- ข้อความสรุป — แสดงเมื่อมีรายงานแล้ว · copy ไปส่งต่อ -->
     <div class="panel" id="sumPanel" hidden style="margin-bottom:40px">
       <h3>📋 ข้อความสรุปสำหรับส่งต่อ</h3>
@@ -238,7 +253,8 @@
   import { renderTopbar } from "./js/ui.js";
   import { getMission, routeToLegs, loadLegs, replaceLegs, saveReport, getReport, DEFECT_SYSTEMS,
            loadDiscrepancies, addDiscrepancy, deleteDiscrepancy,
-           loadSafety, saveSafety, loadLandings, saveLandings } from "./js/reports.js";
+           loadSafety, saveSafety, loadLandings, saveLandings, loadReportState } from "./js/reports.js";
+  import { reportState, changedParts, PART_LABEL } from "./js/report-state.js";
   import { loadMissionMedia, uploadMany, deleteMedia, thumbsHtml, bindThumbs, pickFiles,
            checkFile, fmtSize } from "./js/media.js";
   import { esc, KINDS, PILOT_ROLES } from "./js/missions.js";
@@ -249,13 +265,35 @@
 
     const missionId = new URLSearchParams(location.search).get("mission");
     const msg = document.getElementById("msg");
-    if (!missionId) {
-      document.getElementById("sub").textContent = "ไม่พบภารกิจ";
-      throw new Error("no mission");
+    const wrap = document.querySelector("main .wrap");
+    // แทนทั้งหน้าด้วยข้อความ (ไม่พบภารกิจ / โหลดไม่สำเร็จ) · retry = มีปุ่มลองใหม่
+    function notice(title, text, retry) {
+      wrap.classList.remove("loading");
+      wrap.innerHTML = `<div class="page-head"><h1>รายงานหลังบิน</h1></div>
+        <div class="panel" role="alert"><h3>${title}</h3><p class="hint">${text}</p>
+          ${retry ? `<button class="btn primary" id="repRetry">ลองใหม่</button>` : `<a class="btn ghost" href="dashboard.html">กลับ</a>`}</div>`;
+      document.getElementById("repRetry")?.addEventListener("click", () => location.reload());
     }
+    const NOT_FOUND = ["ไม่พบภารกิจ", "ลิงก์ไม่ถูกต้อง หรือภารกิจนี้ถูกลบไปแล้ว"];
+    if (!missionId) { notice(...NOT_FOUND); throw new Error("no mission"); }
 
-    const m = await getMission(missionId);
-    if (!m) { document.getElementById("sub").textContent = "ไม่พบภารกิจ"; throw new Error("not found"); }
+    // เน็ตหลุด (ไม่มีรหัสจากฐาน) ต่างจากฐานตอบว่าผิดพลาด
+    const isNet = (e) => !e?.code && /fetch|network|load failed|เชื่อมต่อ/i.test(`${e?.name} ${e?.message}`);
+
+    // โหลดของเดิมให้ครบก่อนเปิดฟอร์ม — ขาดส่วนใดส่วนหนึ่ง = ไม่เปิดให้บันทึก (กันค่าว่างทับ ชม./ลบรายงานอันตราย)
+    let m, savedLegs, existing, media, landMap, savedSafety;
+    try {
+      [m, savedLegs, existing, media, landMap, savedSafety] = await Promise.all([
+        getMission(missionId), loadLegs(missionId), getReport(missionId),
+        loadMissionMedia(missionId), loadLandings(missionId), loadSafety(missionId)]);
+    } catch (e) {
+      if (e?.code === "22P02") notice(...NOT_FOUND);     // เลขภารกิจใน URL ผิดรูปแบบ
+      else notice("โหลดรายงานไม่สำเร็จ", "ข้อมูลที่บันทึกไว้ยังอยู่เหมือนเดิม " + (isNet(e)
+        ? "ตรวจอินเทอร์เน็ตแล้วลองใหม่"
+        : `ลองใหม่อีกครั้ง ถ้ายังไม่ได้ให้แจ้งแอดมินพร้อมรหัส <b>${esc(e?.code || e?.status || "ไม่ทราบ")}</b>`), true);
+      throw e;
+    }
+    if (!m) { notice(...NOT_FOUND); throw new Error("not found"); }
 
     // admin / ผู้วางแผน / นักบิน บันทึกได้ทุกภารกิจ (migration_46) · เจ้าหน้าที่ (crew) เฉพาะภารกิจที่ชื่อตัวเองอยู่ในลูกเรือ (migration_45)
     const NO_RIGHT = "คุณยังไม่มีสิทธิ์บันทึกภารกิจนี้ — สิทธิ์เจ้าหน้าที่ต้องผูกบัญชีกับชื่อในทะเบียน (admin ตั้งที่หน้า admin) และชื่อต้องอยู่ในลูกเรือภารกิจนี้ · ผู้ชม (viewer) บันทึกไม่ได้";
@@ -295,7 +333,7 @@
     }
     const restSel = document.getElementById("restKind");
     const fromRoute = routeToLegs(m.route);          // ขาที่คิดจากเส้นทางบิน
-    const saved = (await loadLegs(missionId)).map(l => ({
+    const saved = savedLegs.map(l => ({
       from_point: (l.from_point || "").trim(),
       to_point:   (l.to_point   || "").trim(),
       hours: Number(l.hours) || 0,
@@ -419,7 +457,6 @@
     });
 
     // ---------- รายงานเดิม ----------
-    const existing = await getReport(missionId);
     const resultSel = document.getElementById("resultSel");
     const paintResult = () => {
       resultSel.classList.toggle("mcp", resultSel.value === "MCP");
@@ -440,31 +477,43 @@
 
     // ---------- ข้อความสรุปสำหรับส่งต่อ ----------
     //  ATR316 MCP2.6 / ข้อขัดข้อง / - ... / Parking N16
-    let lastSum = null;
-    async function showSummary(sum) {
-      lastSum = sum;
-      const list = await loadDiscrepancies(missionId);
+    //  ใช้รายการข้อขัดข้องจาก refreshDisc ที่เดียว (โหลดแยกกันสองทาง ครั้งที่ช้าเคยทับครั้งที่ใหม่กว่า)
+    let lastSum = existing ? { result: existing.result, total: existing.total_hours, parking: existing.parking_return || "" } : null;
+    let discList = null;                                // null = ยังไม่รู้ว่ามีข้อขัดข้องไหม (กำลังโหลด/โหลดไม่สำเร็จ)
+    function showSummary() {
+      if (!lastSum) return;
+      const sum = lastSum, list = discList;
+      const ta = document.getElementById("sumText"), sm = document.getElementById("sumMsg"), copy = document.getElementById("sumCopy");
+      document.getElementById("sumPanel").hidden = false;
+      if (!list) {                                      // ไม่รู้ว่ามีข้อขัดข้องไหม → ห้ามสรุปว่า "ไม่มี"
+        ta.value = ""; copy.disabled = true;
+        sm.className = "msg err"; sm.textContent = "โหลดข้อขัดข้องไม่สำเร็จ ยังสร้างข้อความสรุปไม่ได้ — กด \"ลองใหม่\" ในหัวข้อข้อขัดข้อง";
+        return;
+      }
+      copy.disabled = false;
       const tail = String(m.aircraft?.tail_number || "").trim();
       const pre = (String(m.aircraft?.type || "").match(/^[A-Za-z]+/) || [""])[0].toUpperCase();
       const ac = tail ? pre + (/^\d{4,}$/.test(tail) ? tail.slice(-3) : tail) : (m.callsign || "");
       const lines = [`${ac} ${sum.result || ""}${fmt(Number(sum.total) || 0)}`.trim(), "ข้อขัดข้อง",
         ...(list.length ? list.map((d) => `- ${String(d.description || "").trim()}`) : ["- ไม่มี"])];
       if (sum.parking) lines.push(`Parking ${sum.parking}`);
-      document.getElementById("sumText").value = lines.join("\n");
-      document.getElementById("sumMsg").textContent = "";
-      document.getElementById("sumPanel").hidden = false;
+      ta.value = lines.join("\n");
+      sm.textContent = "";
     }
     document.getElementById("sumCopy").addEventListener("click", async () => {
       const ta = document.getElementById("sumText"), sm = document.getElementById("sumMsg");
       try { await navigator.clipboard.writeText(ta.value); sm.className = "msg ok"; sm.textContent = "✓ คัดลอกแล้ว"; }
       catch { ta.focus(); ta.select(); sm.className = "msg"; sm.textContent = "เลือกข้อความไว้แล้ว — กด Cmd/Ctrl+C"; }
     });
-    if (existing) showSummary({ result: existing.result, total: existing.total_hours, parking: existing.parking_return || "" });
 
     // ---------- รูป/วีดีโอแนบ (ข้อขัดข้อง + รายงานอันตราย) ----------
-    let media = await loadMissionMedia(missionId);
     const mediaOf = (key, id) => id ? media.filter(x => x[key] === id) : [];
-    const reloadMedia = async () => { media = await loadMissionMedia(missionId); };
+    let mediaStale = false;                             // true = รายการไฟล์ที่เห็นอาจไม่ครบ
+    const reloadMedia = async () => {                   // โหลดซ้ำไม่ได้ → ใช้รายการเดิมไปก่อน
+      try { media = await loadMissionMedia(missionId); mediaStale = false; }
+      catch (e) { mediaStale = true; console.warn("report_media:", e.message); }
+    };
+    const STALE_MSG = "อัปโหลดแล้ว แต่โหลดรายการไฟล์ใหม่ไม่ได้ ไม่ต้องแนบซ้ำ — บันทึกรายงานแล้วโหลดหน้านี้ใหม่เพื่อดูไฟล์";
     // พรีวิวไฟล์ที่เลือกไว้แต่ยังไม่อัปโหลด
     const previewOf = (files) => files.map(f => ({ url: URL.createObjectURL(f), mime_type: f.type, file_name: f.name, size_bytes: f.size }));
     // คัดไฟล์ที่ใช้ไม่ได้ออก พร้อมแจ้งเตือน
@@ -477,16 +526,25 @@
       if (!confirm(`ลบไฟล์ ${row.file_name || ""}?`)) return false;
       const err = await deleteMedia(row);
       if (err) { alert("ลบไฟล์ไม่สำเร็จ: " + why(err)); return false; }
+      media = media.filter(x => x.id !== row.id);
       await reloadMedia(); return true;
     }
+    let uploading = 0;                                  // กำลังอัปโหลด/เพิ่มข้อขัดข้องอยู่ → ยังไม่ให้บันทึก (วาดใหม่แล้วข้อความแจ้งผลจะหาย)
     async function uploadWithNote(noteEl, parent, files) {
       if (!files.length) return;
       noteEl.className = "upl-note";
-      const errs = await uploadMany(missionId, parent, files,
-        (i, n) => { noteEl.textContent = `กำลังอัปโหลด ${i}/${n}…`; });
+      uploading++;
+      let errs;
+      try { errs = await uploadMany(missionId, parent, files, (i, n) => { noteEl.textContent = `กำลังอัปโหลด ${i}/${n}…`; }); }
+      catch (e) { errs = [why(e)]; }
+      finally { uploading--; }
       noteEl.className = errs.length ? "upl-note err" : "upl-note";
       noteEl.textContent = errs.length ? "อัปโหลดไม่สำเร็จ: " + errs.join(" · ") : "";
       await reloadMedia();
+      if (mediaStale && errs.length < files.length) {
+        noteEl.className = "upl-note err";
+        noteEl.textContent = [noteEl.textContent, STALE_MSG].filter(Boolean).join(" · ");
+      }
     }
 
     // ---------- ระบบที่ขัดข้อง (migration_39) — "ไม่มีข้อขัดข้อง" เลือกคู่กับระบบอื่นไม่ได้ ----------
@@ -519,15 +577,27 @@
       discFiles.push(...validFiles(await pickFiles())); renderDiscPending();
     });
 
+    const canDelDisc = ["admin", "planner", "pilot"].includes(profile.role);   // ตรงกับ is_pilot_up() (migration_68)
+    let discSeq = 0;                                    // โหลดซ้อนกัน → ใช้เฉพาะผลของครั้งล่าสุด
     async function refreshDisc() {
-      const list = await loadDiscrepancies(missionId);
-      if (lastSum) showSummary(lastSum);                // ข้อความสรุปตามรายการข้อขัดข้องล่าสุด
+      const my = ++discSeq;
+      let list;
+      try { list = await loadDiscrepancies(missionId); if (my !== discSeq) return; discList = list; }
+      catch {
+        if (my !== discSeq) return;
+        discList = null;
+        document.getElementById("discList").innerHTML = `<div class="msg err" role="alert">โหลดข้อขัดข้องไม่สำเร็จ <button class="btn sm ghost" id="discRetry">ลองใหม่</button></div>`;
+        document.getElementById("discRetry").addEventListener("click", refreshDisc);
+        showSummary();
+        return;
+      }
+      showSummary();                                    // ข้อความสรุปตามรายการข้อขัดข้องล่าสุด
       const listBox = document.getElementById("discList");
       listBox.innerHTML = list.length
         ? list.map(d => `<div class="disc-item" data-id="${d.id}">
              <span class="txt">${esc(d.description)}</span>
              <button class="btn sm ghost attach-btn" data-attdisc title="แนบรูป/วีดีโอ">📎</button>
-             <button class="ibtn del" data-deldisc title="ลบ">×</button>
+             ${canDelDisc ? `<button class="ibtn del" data-deldisc title="ลบ">×</button>` : ""}
              <div class="d-media"></div><div class="upl-note"></div></div>`).join("")
         : `<div class="muted" style="font-size:13px">— ยังไม่มีข้อขัดข้อง —</div>`;
       listBox.querySelectorAll(".disc-item").forEach(el => {
@@ -539,10 +609,11 @@
           await uploadWithNote(el.querySelector(".upl-note"), { discrepancy_id: id }, files);
           if (!el.querySelector(".upl-note").textContent) refreshDisc();
         });
-        el.querySelector("[data-deldisc]").addEventListener("click", async () => {
+        el.querySelector("[data-deldisc]")?.addEventListener("click", async () => {
           if (!confirm("ลบข้อขัดข้องนี้? (ไฟล์แนบจะถูกลบด้วย)")) return;
           const err = await deleteDiscrepancy(id);
-          if (err) { alert("ลบไม่สำเร็จ: " + why(err)); return; }
+          if (err && !err.warning) { alert("ลบไม่สำเร็จ: " + why(err)); return; }
+          if (err) alert(err.warning);
           await reloadMedia(); refreshDisc();
         });
       });
@@ -552,16 +623,18 @@
     document.getElementById("addDisc").addEventListener("click", async () => {
       const t = document.getElementById("discText");
       const text = t.value.trim(); if (!text) return;
-      const btn = document.getElementById("addDisc"); btn.disabled = true;
-      const { error, id } = await addDiscrepancy(missionId, m.aircraft_id, text);
-      if (error) { btn.disabled = false; alert("บันทึกไม่สำเร็จ: " + why(error)); return; }
-      t.value = "";
-      const files = discFiles; discFiles = []; renderDiscPending();
-      const note = document.createElement("div"); note.className = "upl-note";
-      document.getElementById("discPending").appendChild(note);
-      await uploadWithNote(note, { discrepancy_id: id }, files);
-      btn.disabled = false;
-      refreshDisc();
+      const btn = document.getElementById("addDisc"); btn.disabled = true; uploading++;
+      try {
+        const { error, id } = await addDiscrepancy(missionId, m.aircraft_id, text);
+        if (error) { alert("บันทึกไม่สำเร็จ: " + why(error)); return; }
+        t.value = "";
+        const files = discFiles; discFiles = []; renderDiscPending();
+        const note = document.createElement("div"); note.className = "upl-note";
+        document.getElementById("discPending").appendChild(note);
+        await uploadWithNote(note, { discrepancy_id: id }, files);
+        refreshDisc();
+      } catch (e) { alert("บันทึกไม่สำเร็จ: " + why(e)); }
+      finally { btn.disabled = false; uploading--; }
     });
 
     // ---------- จำนวน landing รายนักบิน (migration_51) ----------
@@ -572,7 +645,7 @@
       .sort((a, b) => LAND_ROLES.indexOf(a.position.toUpperCase()) - LAND_ROLES.indexOf(b.position.toUpperCase()) || (a.sort_order || 0) - (b.sort_order || 0))
       .forEach(c => { if (!c.crew_member_id || !landPilots.some(p => p.id === c.crew_member_id))
         landPilots.push({ id: c.crew_member_id || null, role: c.position, name: c.crew_name.trim() }); });
-    const landMap = await loadLandings(missionId);            // null = ยังไม่ได้รัน migration_51
+    // landMap: null = ยังไม่ได้รัน migration_51
     const landBox = document.getElementById("landBox");
     if (landMap === null) landBox.innerHTML = `<div class="hint">ยังบันทึกจำนวน landing ไม่ได้ — ต้องรัน db/migration_51_mission_landings.sql ก่อน</div>`;
     else if (!landPilots.length) landBox.innerHTML = `<div class="hint">ภารกิจนี้ยังไม่มีนักบินในลูกเรือ</div>`;
@@ -604,7 +677,8 @@
     document.getElementById("sfPilots").textContent = pilotNames.join(", ") || "-";
     document.getElementById("sfRoute").textContent = m.route || "-";
 
-    let safety = (await loadSafety(missionId)).map(s => ({
+    // id = บันทึกแล้ว · newId = เลขที่เตรียมไว้ให้รายการใหม่ (saveSafety)
+    let safety = savedSafety.map(s => ({
       id: s.id, occurred_time: s.occurred_time || "", description: s.description || "", pending: [] }));
     const safetyBox = document.getElementById("safetyBox");
     function renderSafety() {
@@ -651,82 +725,128 @@
         b.addEventListener("click", (e) => {
           const s = safety[+e.target.closest(".safety-item").dataset.i];
           const n = mediaOf("safety_report_id", s.id).length;
-          if (n && !confirm(`รายการนี้มีไฟล์แนบ ${n} ไฟล์ — จะถูกลบเมื่อกด "บันทึกรายงาน" ดำเนินการต่อ?`)) return;
+          if (s.id && mediaStale) {
+            if (!confirm(`รายการนี้อาจมีไฟล์แนบที่ยังโหลดมาไม่ครบ — จะถูกลบเมื่อกด "บันทึกรายงาน" ดำเนินการต่อ?`)) return;
+          } else if (n && !confirm(`รายการนี้มีไฟล์แนบ ${n} ไฟล์ — จะถูกลบเมื่อกด "บันทึกรายงาน" ดำเนินการต่อ?`)) return;
           safety.splice(safety.indexOf(s), 1); renderSafety();
         }));
     }
     renderSafety();
     document.getElementById("addSafety").addEventListener("click", () => {
-      safety.push({ occurred_time: "", description: "", pending: [] }); renderSafety();
+      safety.push({ newId: crypto.randomUUID(), occurred_time: "", description: "", pending: [] }); renderSafety();
       const last = safetyBox.querySelector(".safety-item:last-child textarea"); if (last) last.focus();
     });
 
     // ---------- บันทึกทั้งหมด ----------
-    document.getElementById("save").addEventListener("click", async () => {
-      const btn = document.getElementById("save");
+    const saveBtn = document.getElementById("save"), conflictBox = document.getElementById("conflict");
+    const say = (text, cls = "err") => { msg.className = "msg " + cls; msg.textContent = text; };
+    // ล็อกทั้งฟอร์มระหว่างบันทึก — สิ่งที่แก้ตอนนั้นจะไม่ถูกบันทึกและหายไปเมื่อวาดใหม่
+    const lock = (on) => {
+      document.querySelectorAll("main .panel").forEach((p) => { p.inert = on; });
+      saveBtn.disabled = on; saveBtn.textContent = on ? "กำลังบันทึก…" : "บันทึกรายงาน";
+    };
+    // กันทับข้อมูลที่คนอื่นเพิ่งบันทึก (report-state.js)
+    let base = reportState({ legs: savedLegs, report: existing, landings: landMap, safety: savedSafety }), mine = null;
+
+    document.getElementById("conflictOpen").href = location.href;
+    document.getElementById("conflictReload").addEventListener("click", () => {
+      if (confirm("โหลดหน้านี้ใหม่? สิ่งที่คุณกรอกไว้และยังไม่ได้บันทึกจะหายไป")) location.reload();
+    });
+
+    saveBtn.addEventListener("click", async () => {
       const dsys = defectSystems();
+      conflictBox.hidden = true;
       if (!dsys) {                                      // ต้องเลือก (เหมือนช่องบังคับใน Google Form เดิม)
         dsysBox.classList.add("missing");
         document.getElementById("dsysTop").scrollIntoView({ behavior: "smooth", block: "center" });
-        msg.className = "msg err"; msg.textContent = "กรุณาเลือกระบบที่ขัดข้อง หรือ \"ไม่มีข้อขัดข้อง\"";
-        return;
+        return say("กรุณาเลือกระบบที่ขัดข้อง หรือ \"ไม่มีข้อขัดข้อง\"");
       }
-      if (!dsys.length && document.querySelector("#discList .disc-item") &&
-          !confirm("เลือก \"ไม่มีข้อขัดข้อง\" แต่มีรายการข้อขัดข้องบันทึกไว้ — บันทึกต่อ?")) return;
-      btn.disabled = true; btn.textContent = "กำลังบันทึก…"; msg.className = "msg"; msg.textContent = "";
+      if (uploading) return say("ยังไม่ได้บันทึก: กำลังส่งข้อขัดข้องหรือไฟล์แนบอยู่ รอให้เสร็จแล้วกดบันทึกอีกครั้ง");
+      // รายงานอันตรายที่บันทึกแล้วแต่ข้อความถูกลบจนว่าง → ไม่เดาว่าอยากลบ (ลบแล้วไฟล์แนบกู้ไม่ได้)
+      const blank = safety.findIndex((s) => s.id && !(s.description || "").trim());
+      if (blank >= 0) {
+        const ta = safetyBox.querySelector(`.safety-item[data-i="${blank}"] textarea`);
+        ta.focus({ preventScroll: true }); ta.scrollIntoView({ behavior: "smooth", block: "center" });
+        return say(`ยังไม่ได้บันทึก: รายงานอันตรายรายการที่ ${blank + 1} ไม่มีลักษณะเหตุการณ์ — กรอกข้อความ หรือกด × ถ้าต้องการลบรายการนี้`);
+      }
+      lock(true); say("", "");
+      try { await saveAll(dsys); }
+      catch (e) { console.error(e); say("บันทึกไม่ครบ: " + why(e) + " — กดบันทึกรายงานอีกครั้งได้ รายการจะไม่ซ้ำ"); }
+      finally { lock(false); }
+    });
 
+    async function saveAll(dsys) {
+      // 1) อ่านค่าล่าสุดก่อนเขียน — มีคนอื่นแก้ = หยุดตรงนี้ ยังไม่เขียนอะไรเลย
+      let now;
+      try { now = await loadReportState(missionId); }
+      catch (e) { return say("ยังไม่ได้บันทึก: ตรวจข้อมูลล่าสุดไม่สำเร็จ ลองกดบันทึกอีกครั้ง (" + why(e) + ")"); }
+      const parts = changedParts(now.state, base, mine).map((p) => PART_LABEL[p]);
+      // รายงานอันตรายที่กำลังจะลบ มีไฟล์ที่คนอื่นเพิ่งแนบ
+      const seen = new Set(media.map((x) => x.id)), kept = new Set(safety.map((s) => s.id || s.newId));
+      if (!mediaStale && now.files.some((f) => !kept.has(f.safety_report_id) && !seen.has(f.id))) parts.push("ไฟล์แนบของรายงานอันตราย");
+      if (parts.length) {
+        document.getElementById("conflictParts").textContent = parts.join(" · ");
+        conflictBox.hidden = false; conflictBox.scrollIntoView({ behavior: "smooth", block: "center" });
+        return say("ยังไม่ได้บันทึก: มีคนแก้รายงานนี้ไปก่อนแล้ว");
+      }
+      if (!dsys.length) {                               // เลือก "ไม่มีข้อขัดข้อง" → เทียบกับรายการล่าสุด
+        await refreshDisc();
+        if (!discList) {
+          document.getElementById("discList").scrollIntoView({ behavior: "smooth", block: "center" });
+          return say("ยังไม่ได้บันทึก: โหลดรายการข้อขัดข้องไม่สำเร็จ จึงยังยืนยัน \"ไม่มีข้อขัดข้อง\" ไม่ได้ — กดบันทึกอีกครั้งเพื่อลองใหม่");
+        }
+        if (discList.length && !confirm("เลือก \"ไม่มีข้อขัดข้อง\" แต่มีรายการข้อขัดข้องบันทึกไว้ — บันทึกต่อ?")) return;
+      }
+
+      // 2) จำไว้ว่ากำลังจะเขียนอะไร — ถ้าล้มกลางทาง รอบหน้าจะรู้ว่าแถวที่เข้าไปแล้วเป็นของหน้านี้เอง
+      base = now.state;
+      safety.forEach((s) => { if (!s.id && now.safetyIds.includes(s.newId)) s.id = s.newId; });   // เข้าฐานแล้วแต่คำตอบหาย
       const clean = legs.filter(l => (l.from_point||"").trim() || (l.to_point||"").trim() || Number(l.hours));
-      const legErr = await replaceLegs(missionId, clean);
-      if (legErr && !legErr.warning) { msg.className = "msg err"; msg.textContent = "บันทึกขาไม่สำเร็จ: " + why(legErr);
-                    btn.disabled = false; btn.textContent = "บันทึกรายงาน"; return; }
-
       const legSum = clean.reduce((s, l) => s + (Number(l.hours) || 0), 0);
       const total = legSum > 0 ? legSum : legacyTotal;          // ไม่มี ชม.รายขา → คงยอดเดิมของรายงานเก่า (ถ้ามี)
-      const result = document.getElementById("resultSel").value;
-      const repErr = await saveReport(missionId, total, document.getElementById("remarks").value.trim(), {
-        result, parking_return: document.getElementById("parkRet").value.toUpperCase(),
-        rest_kind: vipMode ? restSel.value : "training",
-        defect_systems: dsys,
-      });
-      if (repErr && !repErr.warning) { btn.disabled = false; btn.textContent = "บันทึกรายงาน";
-        msg.className = "msg err"; msg.textContent = "บันทึกรายงานไม่สำเร็จ: " + why(repErr); return; }
+      const result = resultSel.value, remarks = document.getElementById("remarks").value.trim();
+      const extra = { result, parking_return: document.getElementById("parkRet").value.toUpperCase().trim(),
+                      rest_kind: vipMode ? restSel.value : "training", defect_systems: dsys };
+      const lands = landList();
+      mine = reportState({ legs: clean, report: { remarks, ...extra },
+        landings: landMap && lands.map((x) => [x.crew_member_id, Math.min(99, x.landings)]),
+        safety: safety.filter((s) => (s.description || "").trim()).map((s) => ({ id: s.id || s.newId,
+          occurred_time: (s.occurred_time || "").trim(), description: s.description.trim() })) });
 
+      // 3) เขียน
+      const legErr = await replaceLegs(missionId, clean);
+      if (legErr) return say("บันทึกขาไม่สำเร็จ: " + why(legErr));
+      const repErr = await saveReport(missionId, total, remarks, extra);
+      if (repErr && !repErr.warning) return say("บันทึกรายงานไม่สำเร็จ: " + why(repErr));
       if (landMap !== null) {
-        const ldErr = await saveLandings(missionId, landList());
-        if (ldErr) { btn.disabled = false; btn.textContent = "บันทึกรายงาน";
-          msg.className = "msg err"; msg.textContent = "บันทึก ชม.แล้ว แต่จำนวน landing ไม่สำเร็จ: " + why(ldErr); return; }
+        const ldErr = await saveLandings(missionId, lands);
+        if (ldErr) return say("บันทึก ชม.แล้ว แต่จำนวน landing ไม่สำเร็จ: " + why(ldErr));
       }
+      const { error: sfErr, warning: sfWarn } = await saveSafety(missionId, safety, now.safetyIds);
+      if (sfErr) return say("บันทึก ชม.แล้ว แต่รายงานอันตรายไม่สำเร็จ: " + why(sfErr));
+      base = mine; mine = null;                         // ครบแล้ว = ค่าตั้งต้นใหม่ของหน้านี้
 
-      const { error: sfErr, ids } = await saveSafety(missionId, safety);
-      if (sfErr) { btn.disabled = false; btn.textContent = "บันทึกรายงาน";
-        msg.className = "msg err"; msg.textContent = "บันทึก ชม.แล้ว แต่รายงานอันตรายไม่สำเร็จ: " + why(sfErr); return; }
-
-      // ไฟล์ที่เลือกไว้กับรายการใหม่ → อัปโหลดหลังได้ id · รายการว่าง (ไม่ได้เก็บ) ตัดทิ้ง
-      const upErrs = [];
-      safety.forEach((s, i) => { s.id = ids[i]; });
+      // 4) ไฟล์ที่เลือกไว้กับรายการใหม่ → อัปโหลดหลังได้ id · รายการว่าง (ไม่ได้เก็บ) ตัดทิ้ง
+      const upErrs = [], pendingN = safety.reduce((n, s) => n + s.pending.length, 0);
       const skipped = safety.filter(s => !s.id && s.pending.length).length;
       for (const s of safety.filter(s => s.id && s.pending.length)) {
-        btn.textContent = "กำลังอัปโหลดไฟล์…";
+        saveBtn.textContent = "กำลังอัปโหลดไฟล์…";
         upErrs.push(...await uploadMany(missionId, { safety_report_id: s.id }, s.pending,
-          (i, n) => { msg.className = "msg"; msg.textContent = `กำลังอัปโหลด ${i}/${n}…`; }));
+          (i, n) => say(`กำลังอัปโหลด ${i}/${n}…`, "")));
         s.pending = [];
       }
       safety = safety.filter(s => s.id);
       await reloadMedia(); renderSafety();
-      btn.disabled = false; btn.textContent = "บันทึกรายงาน";
-      if (upErrs.length || skipped) {
-        msg.className = "msg err";
-        msg.textContent = "บันทึกรายงานแล้ว แต่" + [upErrs.length ? " อัปโหลดไม่สำเร็จ: " + upErrs.join(" · ") : "",
-          skipped ? ` ไฟล์ของรายงานอันตรายที่ไม่ได้กรอกลักษณะเหตุการณ์ (${skipped} รายการ) ไม่ถูกเก็บ` : ""].join("");
-        return;
-      }
+      lastSum = { result, total, parking: extra.parking_return };
+      showSummary();
 
-      const sfN = safety.filter(s => (s.description||"").trim()).length;
-      await showSummary({ result, total, parking: document.getElementById("parkRet").value.toUpperCase().trim() });
-      msg.className = repErr?.warning || legErr?.warning ? "msg err" : "msg ok";
-      msg.textContent = repErr?.warning || legErr?.warning ||
-        `✓ บันทึกแล้ว · ${result || "ยังไม่ระบุผล"} · ${fmt(total)} ชม.${sfN ? ` · รายงานอันตราย ${sfN} รายการ` : ""} — กระจายไปลูกเรือและเครื่องอัตโนมัติ`;
-    });
+      const warns = [upErrs.length ? "อัปโหลดไม่สำเร็จ: " + upErrs.join(" · ") : "",
+        skipped ? `ไฟล์ของรายงานอันตรายที่ไม่ได้กรอกลักษณะเหตุการณ์ (${skipped} รายการ) ไม่ถูกเก็บ` : "",
+        sfWarn, mediaStale && pendingN ? STALE_MSG : "", repErr?.warning].filter(Boolean);
+      if (warns.length) return say("บันทึกรายงานแล้ว · " + warns.join(" · "));
+      say(`✓ บันทึกแล้ว · ${result || "ยังไม่ระบุผล"} · ${fmt(total)} ชม.${safety.length ? ` · รายงานอันตราย ${safety.length} รายการ` : ""} — กระจายไปลูกเรือและเครื่องอัตโนมัติ`, "ok");
+    }
+    wrap.classList.remove("loading");
   }
 </script>
 </body>

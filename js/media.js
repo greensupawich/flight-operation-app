@@ -79,7 +79,7 @@ export async function uploadMany(missionId, parent, files, onProgress) {
 export async function loadMissionMedia(missionId) {
   const { data, error } = await supabase.from("report_media")
     .select("*").eq("mission_id", missionId).order("created_at");
-  if (error) { console.warn("report_media:", error.message); return []; }
+  if (error) throw error;                              // ห้ามคืนว่าง — หน้ารายงานใช้เตือนก่อนลบไฟล์แนบ
   return withUrls(data || []);
 }
 
