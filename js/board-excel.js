@@ -7,6 +7,7 @@
 //  • ไลบรารี ExcelJS โหลดเมื่อกดปุ่มเท่านั้น (pin เวอร์ชัน + SRI)
 // =====================================================================
 import { orderMissions, hidePilotRow } from "./mission-sheet.js";
+import { netFetch } from "./net.js";
 import { pocLines, missionNameLines, stbyLabel, fmtPhone, fmtPhonesIn, splitDefect } from "./missions.js";
 
 const EXCELJS_URL = new URL("../vendor/exceljs-4.4.0.min.js", import.meta.url).href;   // เก็บในระบบเอง (vendor/README.md)
@@ -261,7 +262,8 @@ function fillPanel(ws, aircraft, defMap, chkMap, stLabel) {
       // มีแค่ชื่อรายการ ไม่มีกำหนด (เช่น HANGAR QUEEN) → รวมช่อง D:E ให้ข้อความแสดงเต็ม
       const wide = !!D.value && !E.value;
       if (wide) ws.mergeCells(rr, 4, rr, 5);
-      restyle(D, { border: { left: MED, top, bottom, ...(wide ? { right: MED } : {}) } });
+      restyle(D, { alignment: { ...(D.style.alignment || {}), shrinkToFit: true },        // ชื่อรายการยาว (เช่น A-CHECK) → ย่อ ไม่ให้ช่องกำหนดบังท้ายคำ
+                   border: { left: MED, top, bottom, ...(wide ? { right: MED } : {}) } });
       restyle(E, { border: { right: MED, top, bottom } });
     }
     r = last + 1;
@@ -339,7 +341,7 @@ const safeFileName = (s) => String(s ?? "").replace(/[\\/:*?"<>|\u0000-\u001f]+/
 export async function exportBoardXlsx({ days, stLabel, draft = false, fileName = "" }) {
   if (!days?.length) throw new Error("ยังไม่ได้เลือกวัน");
   const ExcelJS = await loadExcelJS();
-  const res = await fetch(TEMPLATE_URL, { cache: "no-cache" });
+  const res = await netFetch(TEMPLATE_URL, { cache: "no-cache" });
   if (!res.ok) throw new Error("โหลดแม่แบบ Excel ไม่สำเร็จ");
   const tpl = await res.arrayBuffer();
   const openTemplate = async () => {
@@ -401,7 +403,7 @@ const BORDER_CSS = { thin: [1, "solid"], hair: [1, "solid"], medium: [2, "solid"
 //  (ถ้าไม่ชดเชย เส้น 1px ย่อเหลือครึ่งพิกเซล → จางจนมองไม่เห็น โดยเฉพาะเส้นเทา)
 const PNG_BW = 2;          // รูป PNG (ขนาดเต็ม ~3300px) — เส้นหนาขึ้น 2 เท่า จะได้ไม่จางเมื่อดูย่อในแชท
 let tplPromise;
-const loadTemplate = () => (tplPromise ||= fetch(TEMPLATE_URL, { cache: "no-cache" })
+const loadTemplate = () => (tplPromise ||= netFetch(TEMPLATE_URL, { cache: "no-cache" })
   .then((r) => { if (!r.ok) throw new Error("โหลดแม่แบบ Excel ไม่สำเร็จ"); return r.arrayBuffer(); })
   .catch((e) => { tplPromise = null; throw e; }));
 const escH = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));

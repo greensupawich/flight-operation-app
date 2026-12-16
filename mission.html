@@ -41,6 +41,7 @@
   :is(#nameRows,#pocRows,#crewBox) .crew-dyn-row{transition:transform .15s ease}
   :is(#nameRows,#pocRows,#crewBox) .crew-dyn-row.dragging{transition:none;position:relative;z-index:3;background:var(--surface);border-radius:10px;box-shadow:0 6px 18px rgba(0,0,0,.18)}
   :is(#nameRows,#pocRows,#crewBox) .crew-dyn-row.dragging .drag-h{cursor:grabbing}
+  input[aria-invalid="true"]{border-color:var(--crit);background:var(--crit-soft)}
   .btn-mini{flex-shrink:0;padding:7px 11px;font-size:14px;line-height:1;border-radius:8px;
             border:1px solid var(--line-strong);background:var(--surface);color:var(--crit);
             cursor:pointer;font-family:inherit;font-weight:700}
@@ -351,6 +352,14 @@
       });
     }
 
+    // ช่องที่ยังไม่กรอก → แดง + เลื่อนไปหา + พร้อมพิมพ์ · เริ่มกรอกแล้วหายแดง
+    function markMissing(el) {
+      el.setAttribute("aria-invalid", "true");
+      el.addEventListener("input", () => el.removeAttribute("aria-invalid"), { once: true });
+      el.focus({ preventScroll: true });
+      el.scrollIntoView({ block: "center" });
+    }
+
     // ---- ชื่อภารกิจ: หลายภารกิจในเที่ยวบินเดียว → 1 แถว = 1 ภารกิจ (เก็บแบบ missionNameField ใน missions.js) ----
     let names = [""];
     function renderNames() {
@@ -460,8 +469,8 @@
     document.getElementById("save").addEventListener("click", async () => {
       const err = document.getElementById("err");
       err.textContent = "";
-      if (!$("f_date").value) { err.textContent = "กรุณาเลือกวันที่"; return; }
-      if (!missionNameField(names)) { err.textContent = "กรุณากรอกชื่อภารกิจ"; return; }
+      if (!$("f_date").value) { err.textContent = "กรุณาเลือกวันที่"; return markMissing($("f_date")); }
+      if (!missionNameField(names)) { err.textContent = "กรุณากรอกชื่อภารกิจ"; return markMissing(document.querySelector("#nameRows [data-mn]")); }
 
       const fields = {
         mission_date: $("f_date").value,
@@ -507,6 +516,7 @@
         err.innerHTML = `นักบินเหล่านี้ยังไม่ได้เลือกจากทะเบียน: <b>${unknown.map(esc).join(", ")}</b> — ` +
           `เลือกจากรายการที่เลื่อนลงมา หรือ <a href="crew.html" target="_blank">เพิ่มเข้าทะเบียนก่อน</a> ` +
           `(เปิดแท็บใหม่ ข้อมูลในฟอร์มไม่หาย)`;
+        document.querySelector("#pilotRows .cb-input.unlinked")?.scrollIntoView({ block: "center" });
         return;
       }
 

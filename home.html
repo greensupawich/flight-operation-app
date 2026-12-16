@@ -228,8 +228,9 @@
 </main>
 
 <script type="module">
-  import { getCurrentProfile, canPlan, deptOf } from "./js/auth.js";
+  import { getCurrentProfile, goLogin, canPlan, deptOf } from "./js/auth.js";
   import { renderTopbar } from "./js/ui.js";
+  import { rememberDay, recallDay } from "./js/last-day.js";
   import { loadMissionsByDate, showLoadError, reportOf, loadCrewRoster, DEFAULT_CREW_SLOTS, stbyLabel, fmtPhone, fmtPhonesIn, splitDefect, qualStyle } from "./js/missions.js";
   import { sheetHTML, orderMissions, hasCustomOrder, wireReorder, resetOrder, wireSheetDelete } from "./js/mission-sheet.js";
   import { loadAircraft, loadDefects, loadChecks, boardAsOf, boardAhead } from "./js/status.js";
@@ -245,7 +246,7 @@
   const profile = await getCurrentProfile();
 
   if (!profile || !profile.email) {          // ยังไม่ล็อกอิน
-    location.href = "index.html";
+    goLogin();
   } else if (profile.status !== "active") {  // ล็อกอินแล้วแต่ยังไม่อนุมัติ
     location.href = "pending.html";
   } else {
@@ -262,14 +263,14 @@
     const TH_DOW = ["อาทิตย์","จันทร์","อังคาร","พุธ","พฤหัสบดี","ศุกร์","เสาร์"];
     const n = new Date();
     const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
-    // วันที่กำลังดู (เลื่อนย้อนหลัง/ไปหน้าได้) · ค่าเริ่มต้น = วันนี้
+    // วันที่กำลังดู (เลื่อนย้อนหลัง/ไปหน้าได้) · ค่าเริ่มต้น = วันที่เพิ่งจัดอยู่ในแท็บนี้ ไม่งั้นวันนี้
     let view, vNext, date, nextDate;
     function setView(d) {
       view = new Date(d.getFullYear(), d.getMonth(), d.getDate());
       vNext = new Date(view.getFullYear(), view.getMonth(), view.getDate()+1);
       date = ymd(view); nextDate = ymd(vNext);
     }
-    setView(n);
+    setView(recallDay() || n);
     function updateHeader() {
       document.getElementById("title").textContent =
         `ภารกิจวัน${TH_DOW[view.getDay()]}ที่ ${view.getDate()} ${TH_MONTH[view.getMonth()]} ${view.getFullYear() + 543}`;
@@ -517,6 +518,7 @@
     let refreshSeq = 0;           // กดเปลี่ยนวันเร็ว ๆ → ใช้เฉพาะผลของวันล่าสุด
     async function refresh() {
       const my = ++refreshSeq;
+      rememberDay(date);
       updateHeader();
       const box = document.getElementById("sheets");
       let b;

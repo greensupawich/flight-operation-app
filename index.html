@@ -21,6 +21,7 @@
   .divider::before,.divider::after{content:"";flex:1;height:1px;background:var(--line)}
   .note{margin-top:8px;font-size:13px;color:var(--muted);line-height:1.6}
   .note b{color:var(--ink)}
+  .auth-card .login-err{margin:12px 0 0;font-size:13.5px;line-height:1.6;color:var(--crit);white-space:pre-line}
   .proto-note{margin-top:22px;font-size:11.5px;color:var(--faint);line-height:1.5}
 </style>
 </head>
@@ -36,6 +37,7 @@
       <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.9 2.4 30.4 0 24 0 14.6 0 6.4 5.4 2.5 13.3l7.9 6.1C12.3 13.2 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.5 3-2.2 5.5-4.7 7.2l7.3 5.7C43.9 37.9 46.5 31.8 46.5 24.5z"/><path fill="#FBBC05" d="M10.4 28.6c-.5-1.5-.8-3-.8-4.6s.3-3.2.8-4.6l-7.9-6.1C.9 16.5 0 20.1 0 24s.9 7.5 2.5 10.7l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.4 0 11.9-2.1 15.9-5.8l-7.3-5.7c-2 1.4-4.7 2.3-8.6 2.3-6.3 0-11.7-3.7-13.6-9.9l-7.9 6.1C6.4 42.6 14.6 48 24 48z"/></svg>
       <span id="btnLabel">ลงชื่อเข้าใช้ด้วย Google</span>
     </button>
+    <p class="login-err" id="loginErr" role="alert" hidden></p>
 
     <div class="divider">ยังไม่มีบัญชี?</div>
     <p class="note">
@@ -47,19 +49,32 @@
 </div>
 
 <script type="module">
-  import { supabase } from "./js/supabase.js";
+  import { supabase, LOGIN_ERROR } from "./js/supabase.js";
   import { signInWithGoogle } from "./js/auth.js";
 
   // ถ้ามี session อยู่แล้ว → ไปหน้าหลัก
   const { data:{ session } } = await supabase.auth.getSession();
   if (session) location.href = "home.html";
 
-  const btn = document.getElementById("googleBtn");
+  const btn = document.getElementById("googleBtn"), errBox = document.getElementById("loginErr");
+  const setBusy = (on) => {
+    btn.disabled = on;
+    document.getElementById("btnLabel").textContent = on ? "กำลังพาไป Google…" : "ลงชื่อเข้าใช้ด้วย Google";
+  };
+  const showErr = (text) => { errBox.textContent = text; errBox.hidden = !text; };
+
+  // ยกเลิก / ไม่สำเร็จที่ Google แล้วถูกส่งกลับมา · ล้าง URL เพื่อไม่ให้ข้อความค้างตอนโหลดหน้าใหม่
+  if (!session && (LOGIN_ERROR || new URLSearchParams(location.search).get("login") === "failed")) {
+    showErr("ยังไม่ได้เข้าสู่ระบบ กดปุ่มเพื่อลองใหม่\nถ้ายังเข้าไม่ได้ให้แจ้งแอดมิน");
+    history.replaceState(null, "", location.pathname);
+  }
+
   btn.addEventListener("click", async () => {
-    document.getElementById("btnLabel").textContent = "กำลังพาไป Google…";
-    btn.disabled = true;
-    await signInWithGoogle();
+    showErr(""); setBusy(true);
+    const error = await signInWithGoogle();       // สำเร็จ = เบราว์เซอร์กำลังไปหน้า Google
+    if (error) { console.error(error); setBusy(false); showErr("ไปหน้า Google ไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วลองใหม่"); }
   });
+  addEventListener("pageshow", (e) => { if (e.persisted) setBusy(false); });   // กดย้อนกลับจาก Google → ปุ่มกดได้อีก
 </script>
 </body>
 </html>

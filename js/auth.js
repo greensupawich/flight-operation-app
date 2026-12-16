@@ -2,15 +2,22 @@
 //  auth.js — ล็อกอิน Google + ยามเฝ้าสิทธิ์ (session/role guard)
 //  ใช้ร่วมทุกหน้า: import แล้วเรียก requireAuth() ตอนหน้าโหลด
 // =====================================================================
-import { supabase, REDIRECT_URL } from "./supabase.js";
+import { supabase, REDIRECT_URL, LOGIN_ERROR } from "./supabase.js";
 
-// ---------- ล็อกอินด้วย Google ----------
+// ---------- ล็อกอินด้วย Google ----------  คืน error ให้หน้าล็อกอินแสดงเอง
 export async function signInWithGoogle() {
-  const { error } = await supabase.auth.signInWithOAuth({
-    provider: "google",
-    options: { redirectTo: REDIRECT_URL },
-  });
-  if (error) alert("เข้าสู่ระบบไม่สำเร็จ: " + error.message);
+  try {
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: "google",
+      options: { redirectTo: REDIRECT_URL },
+    });
+    return error;
+  } catch (e) { return e; }
+}
+
+// ไปหน้าล็อกอิน · ถ้าเพิ่งกลับจาก Google แบบไม่สำเร็จ ให้หน้านั้นบอกผู้ใช้ด้วย
+export function goLogin() {
+  window.location.href = LOGIN_ERROR ? "index.html?login=failed" : "index.html";
 }
 
 export async function signOut() {
@@ -53,7 +60,7 @@ export async function requireAuth(allowedRoles = []) {
   const profile = await getCurrentProfile();
 
   if (!profile || !profile.email) {           // ยังไม่ล็อกอิน
-    window.location.href = "index.html";
+    goLogin();
     return null;
   }
   if (profile.status !== "active") {           // ล็อกอินแล้วแต่ยังไม่อนุมัติ

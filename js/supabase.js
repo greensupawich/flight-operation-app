@@ -36,9 +36,14 @@ export const SUPABASE_ANON_KEY = CFG.key;           // anon key เปิดเ�
 // pin เวอร์ชันแน่นอน (กัน CDN ส่งโค้ดใหม่ที่ไม่ได้ตรวจมาแทน) — อัปเดตเมื่อจำเป็นเท่านั้น
 // ไลบรารีเก็บในระบบเอง (vendor/) — ไม่โหลดจาก CDN ภายนอก (ดู vendor/README.md)
 import { createClient } from "../vendor/supabase-js-2.117.2.mjs";
+import { netFetch } from "./net.js";
+
+// กลับจาก Google โดยไม่สำเร็จ (กดยกเลิก / ถูกปฏิเสธ) → error มากับ URL · อ่านก่อน createClient เพราะไลบรารีอาจล้าง URL
+export const LOGIN_ERROR = /[?#&]error=/.test(location.search + location.hash);
 
 export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
+  global: { fetch: netFetch },
 });
 
 // URL ที่ให้ Google เด้งกลับหลังล็อกอิน (ต้องตรงกับที่ตั้งใน Supabase → Auth → URL config)

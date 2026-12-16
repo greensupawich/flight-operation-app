@@ -93,6 +93,7 @@
   import { loadRoster, loadUnavailableOn, clearUnavailable, setUnavailableRange,
            findOffBlock, clearUnavailableDays } from "./js/availability.js";
   import { renderTopbar } from "./js/ui.js";
+  import { rememberDay } from "./js/last-day.js";
   import { loadMissionsByDate, showLoadError, esc, loadCrewRoster } from "./js/missions.js";
   import { wireSheetEdit, wireCrewDrag } from "./js/sheet-edit.js";
   import { sheetHTML, orderMissions, hasCustomOrder, wireReorder, resetOrder, wireSheetDelete } from "./js/mission-sheet.js";
@@ -108,6 +109,8 @@
       const n = new Date();
       date = `${n.getFullYear()}-${String(n.getMonth()+1).padStart(2,"0")}-${String(n.getDate()).padStart(2,"0")}`;
     }
+
+    rememberDay(date);                               // กลับหน้าหลัก → อยู่วันเดียวกัน
 
     const TH_MONTH = ["ม.ค.","ก.พ.","มี.ค.","เม.ย.","พ.ค.","มิ.ย.","ก.ค.","ส.ค.","ก.ย.","ต.ค.","พ.ย.","ธ.ค."];
     const thShort = (s) => { const [y, m, d] = s.split("-").map(Number); return `${d} ${TH_MONTH[m - 1]}${String(y + 543).slice(-2)}`; };
