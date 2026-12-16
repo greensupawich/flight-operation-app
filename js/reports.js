@@ -4,13 +4,11 @@
 // =====================================================================
 import { supabase } from "./supabase.js";
 import { removeFiles } from "./media.js";
-import { legRow, reportState } from "./report-state.js";
+import { reportState } from "./report-state.js";
 
 const FILES_LEFT = "ลบรายการแล้ว แต่ลบไฟล์แนบออกจากที่เก็บไม่สำเร็จ — แจ้งแอดมิน";
 
 // โหลดไม่สำเร็จ → throw เสมอ ห้ามคืนค่าว่าง (หน้ารายงานบันทึกแบบแทนที่ทั้งชุด: ค่าว่างปลอม = ลบของจริง)
-//  ยกเว้น loadLandings: ตารางยังไม่มีในฐาน → null แล้วหน้ารายงานข้ามการบันทึกส่วนนั้น
-const noTable = (e) => e.code === "PGRST205" || e.code === "42P01";
 
 export async function getMission(id) {
   const { data, error } = await supabase
@@ -47,15 +45,6 @@ export async function loadLegs(missionId) {
   return data || [];
 }
 
-// แทนที่ขาทั้งชุด (ลำดับ = leg_no ตามที่เรียงบนหน้าจอ) — ลบ+ใส่ในคำสั่งเดียวที่ฐานข้อมูล (migration_58)
-//  ล้มกลางทาง = ย้อนกลับทั้งหมด ขาเดิมไม่หาย · ยอด ชม.รวมของรายงานฐานข้อมูลคำนวณใหม่เอง
-export async function replaceLegs(missionId, legs) {
-  const { error } = await supabase.rpc("replace_flight_legs", { p_mission: missionId, p_legs: (legs || []).map(legRow) });
-  if (error && /flight_legs_hours_range/.test(error.message))
-    return { message: "ชม.บินแต่ละขาต้องอยู่ระหว่าง 0–24 ชม." };
-  return error;
-}
-
 // ---------- ระบบที่ขัดข้อง (migration_39) — ลำดับ/ชื่อตาม Google Form เดิม ----------
 //  เก็บใน post_flight_reports.defect_systems: null = ยังไม่ระบุ · [] = ไม่มีข้อขัดข้อง
 export const DEFECT_SYSTEMS = [
@@ -77,37 +66,7 @@ export const DEFECT_SYSTEMS = [
 ];
 export const defectLabel = (code) => (DEFECT_SYSTEMS.find(([c]) => c === code) || [code, code])[1];
 
-// ---------- รายงานหลังบิน (upsert: 1 ภารกิจ = 1 รายงาน) ----------
-//  extra = { result: 'MCP'|'INCOMPLETE'|'CANCELLED'|null, parking_return }  (migration_16)
-export async function saveReport(missionId, totalHours, remarks, extra = {}) {
-  const { data: { session } } = await supabase.auth.getSession();
-  const row = { mission_id: missionId, total_hours: totalHours, remarks, created_by: session?.user?.id,
-                result: extra.result || null, parking_return: (extra.parking_return || "").trim() || null };
-  if (extra.rest_kind) row.rest_kind = extra.rest_kind;   // วัง/เดโชชัย: ชม.ขาที่ไม่มีคณะ นับเป็นประเภทนี้ (migration_37)
-  if (Array.isArray(extra.defect_systems)) row.defect_systems = extra.defect_systems;   // ระบบที่ขัดข้อง (migration_39)
-  let { error } = await supabase.from("post_flight_reports").upsert(row, { onConflict: "mission_id" });
-  // ยังไม่ได้รัน migration_39 → บันทึกโดยไม่มีระบบที่ขัดข้อง แล้วแจ้งเตือน
-  let warn39 = null;
-  if (error && /defect_systems/.test(error.message)) {
-    delete row.defect_systems;
-    ({ error } = await supabase.from("post_flight_reports").upsert(row, { onConflict: "mission_id" }));
-    if (!error) warn39 = { warning: "บันทึกแล้ว แต่ \"ระบบที่ขัดข้อง\" ยังไม่ถูกเก็บ — ต้องรัน migration_39_defect_systems.sql" };
-  }
-  // ยังไม่ได้รัน migration_37 → บันทึกโดยไม่มี rest_kind (ที่เหลือนับเป็นฝึกบินตามเดิม) แล้วแจ้งเตือน
-  if (error && /rest_kind/.test(error.message)) {
-    delete row.rest_kind;
-    ({ error } = await supabase.from("post_flight_reports").upsert(row, { onConflict: "mission_id" }));
-    if (!error && extra.rest_kind !== "training") return { warning: "บันทึกแล้ว แต่ประเภทของ ชม.ที่เหลือยังไม่ถูกเก็บ (นับเป็นฝึกบิน) — ต้องรัน migration_37_vip_rest_kind.sql" };
-  }
-  // ยังไม่ได้รัน migration_16 → บันทึกเฉพาะข้อมูลเดิม แล้วแจ้งเตือน
-  if (error && /result|parking_return/.test(error.message)) {
-    delete row.result; delete row.parking_return;
-    ({ error } = await supabase.from("post_flight_reports").upsert(row, { onConflict: "mission_id" }));
-    if (!error) return { warning: "บันทึก ชม.แล้ว แต่ผลภารกิจ/จุดจอดขากลับยังไม่ถูกเก็บ — ต้องรัน migration_16_report_result.sql" };
-  }
-  return error || warn39;
-}
-
+// ---------- รายงานหลังบิน (1 ภารกิจ = 1 รายงาน) ----------
 export async function getReport(missionId) {
   const { data, error } = await supabase.from("post_flight_reports")
     .select("*").eq("mission_id", missionId).maybeSingle();
@@ -116,29 +75,12 @@ export async function getReport(missionId) {
 }
 
 // ---------- จำนวน landing รายนักบิน (migration_51) ----------
-//  คืน Map(crew_member_id → จำนวน) · null = ยังไม่ได้รัน migration_51
+//  คืน Map(crew_member_id → จำนวน)
 export async function loadLandings(missionId) {
   const { data, error } = await supabase.from("mission_landings")
     .select("crew_member_id, landings").eq("mission_id", missionId);
-  if (error) { if (noTable(error)) return null; throw error; }
+  if (error) throw error;
   return new Map((data || []).map((r) => [r.crew_member_id, r.landings]));
-}
-// list = [{ crew_member_id, landings }] · เก็บเฉพาะที่ > 0 · คนที่เป็น 0 / ไม่อยู่ในรายการแล้ว → ลบแถว
-export async function saveLandings(missionId, list) {
-  const keep = (list || []).filter((x) => x.crew_member_id && Number(x.landings) > 0)
-    .map((x) => ({ mission_id: missionId, crew_member_id: x.crew_member_id, landings: Math.min(99, Math.round(Number(x.landings))) }));
-  const { data: old, error: oldErr } = await supabase.from("mission_landings").select("id, crew_member_id").eq("mission_id", missionId);
-  if (oldErr) return oldErr;
-  const gone = (old || []).filter((r) => !keep.some((k) => k.crew_member_id === r.crew_member_id)).map((r) => r.id);
-  if (gone.length) {
-    const { error } = await supabase.from("mission_landings").delete().in("id", gone);
-    if (error) return error;
-  }
-  if (keep.length) {
-    const { error } = await supabase.from("mission_landings").upsert(keep, { onConflict: "mission_id,crew_member_id" });
-    if (error) return error;
-  }
-  return null;
 }
 
 // ---------- ข้อขัดข้อง ----------
@@ -178,57 +120,30 @@ export async function loadSafety(missionId) {
   return data || [];
 }
 
-// บันทึกทั้งชุดแบบคง id เดิม (ไฟล์แนบผูกกับ id จึงห้ามลบ-สร้างใหม่)
-//  items: [{ id?, newId, occurred_time, description }] · ใส่ id ให้ object ทันทีที่แถวเข้าฐาน (ล้มกลางทางแล้วกดซ้ำ = แก้แถวเดิม)
-//   newId = เลขที่หน้าจอสุ่มไว้ก่อน → แม้คำตอบหายระหว่างทางก็รู้ว่าแถวไหนเป็นของตัวเอง
-//  known: id ทุกแถวในฐานที่เพิ่งตรวจแล้ว (loadReportState) — ลบเฉพาะในนี้ที่ไม่อยู่ใน items · แถวที่เพิ่งโผล่มาหลังตรวจ = ของคนอื่น ไม่แตะ
-//  รายการใหม่ที่ไม่มีลักษณะเหตุการณ์จะไม่ถูกเก็บ · คืน { error, warning }
-export async function saveSafety(missionId, items, known) {
-  const { data: { session } } = await supabase.auth.getSession();
-  const text = (it) => (it.description || "").trim();
-  const blank = items.findIndex((it) => it.id && !text(it));
-  if (blank >= 0) return { error: { message: `รายการที่ ${blank + 1} ไม่มีลักษณะเหตุการณ์` } };   // ห้ามตีความว่า "ลบ"
-  let warning = null;
-
-  // 1) ลบรายการที่ถูกเอาออก — ต้องรู้รายชื่อไฟล์แนบก่อน (แถว report_media หายตาม cascade) ไม่งั้นไฟล์ค้างใน Storage
-  const keep = new Set(items.map((it) => it.id).filter(Boolean));
-  const gone = known.filter((id) => !keep.has(id));
-  if (gone.length) {
-    const { data: media, error: mErr } = await supabase.from("report_media").select("storage_path, safety_report_id").in("safety_report_id", gone);
-    if (mErr) return { error: mErr };
-    const { data: del, error } = await supabase.from("safety_reports").delete().in("id", gone).select("id");
-    if (error) return { error };
-    const done = new Set((del || []).map((r) => r.id));
-    const files = (media || []).filter((x) => done.has(x.safety_report_id)).map((x) => x.storage_path);
-    if (files.length && await removeFiles(files)) warning = FILES_LEFT;
-  }
-
-  // 2) แก้ของเดิม / เพิ่มของใหม่
-  for (const [i, it] of items.entries()) {
-    const description = text(it);
-    if (!description) continue;
-    const row = { occurred_time: (it.occurred_time || "").trim() || null, description };
-    if (it.id) {
-      const { data, error } = await supabase.from("safety_reports").update(row).eq("id", it.id).select("id");
-      if (error) return { error, warning };
-      if (!data?.length) return { error: { message: `รายการที่ ${i + 1} ถูกคนอื่นลบไปแล้ว หรือไม่มีสิทธิ์แก้` }, warning };
-    } else {
-      const { data, error } = await supabase.from("safety_reports")
-        .insert({ ...row, id: it.newId, mission_id: missionId, created_by: session?.user?.id }).select("id").single();
-      if (error) return { error, warning };
-      it.id = data.id;
-    }
-  }
-  return { error: null, warning };
-}
-
 // ---------- ค่าล่าสุดในฐาน อ่านซ้ำก่อนบันทึก (เทียบด้วย report-state.js) · ส่วนใดโหลดไม่ได้ → throw ----------
+//  stamp = ลายนิ้วมือของรายงาน (migration_74) · ต้องอ่าน "ก่อน" ข้อมูล: มีคนแทรกระหว่างอ่าน → stamp เก่า → ฐานไม่ยอมเขียน
 //  files = [{ id, safety_report_id }] ของรายงานอันตราย
 export async function loadReportState(missionId) {
+  const { data: stamp, error: sErr } = await supabase.rpc("report_stamp", { p_mission: missionId });
+  if (sErr) throw rpcError(sErr);
   const [legs, report, landings, safety, media] = await Promise.all([
     loadLegs(missionId), getReport(missionId), loadLandings(missionId), loadSafety(missionId),
     supabase.from("report_media").select("id, safety_report_id").eq("mission_id", missionId)]);
   if (media.error) throw media.error;
-  return { state: reportState({ legs, report, landings, safety }), safetyIds: safety.map((s) => s.id),
+  return { stamp, state: reportState({ legs, report, landings, safety }),
            files: (media.data || []).filter((x) => x.safety_report_id) };
+}
+
+const rpcError = (e) => e.code === "PGRST202" ? { ...e, message: "ต้องรัน db/migration_74_save_post_flight_report.sql ก่อน" }
+  : /flight_legs_hours_range/.test(e.message) ? { ...e, message: "ชม.บินแต่ละขาต้องอยู่ระหว่าง 0–24 ชม." } : e;
+
+// บันทึกทุกส่วนในคำสั่งเดียวที่ฐาน (migration_74): ล้ม = ไม่มีส่วนไหนเข้า · ใครแก้หลังอ่าน stamp = conflict ไม่เขียน
+//  d = { legs, report, landings: [{ crew_member_id, landings }], safety: [{ id, occurred_time, description }] } ครบทั้งชุด
+//  คืน { error } · { conflict } · หรือ { warning } = บันทึกแล้วแต่ไฟล์แนบของรายการที่ลบยังค้าง
+export async function savePostFlight(missionId, stamp, d) {
+  const { data, error } = await supabase.rpc("save_post_flight_report", {
+    p_mission: missionId, p_stamp: stamp, p_legs: d.legs, p_report: d.report, p_landings: d.landings, p_safety: d.safety });
+  if (error) return { error: rpcError(error) };
+  if (data.conflict) return { conflict: true };
+  return { warning: data.files.length && await removeFiles(data.files) ? FILES_LEFT : null };
 }

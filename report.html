@@ -251,10 +251,10 @@
 <script type="module">
   import { requireAuth } from "./js/auth.js";
   import { renderTopbar } from "./js/ui.js";
-  import { getMission, routeToLegs, loadLegs, replaceLegs, saveReport, getReport, DEFECT_SYSTEMS,
+  import { getMission, routeToLegs, loadLegs, getReport, DEFECT_SYSTEMS,
            loadDiscrepancies, addDiscrepancy, deleteDiscrepancy,
-           loadSafety, saveSafety, loadLandings, saveLandings, loadReportState } from "./js/reports.js";
-  import { reportState, changedParts, PART_LABEL } from "./js/report-state.js";
+           loadSafety, loadLandings, loadReportState, savePostFlight } from "./js/reports.js";
+  import { legRow, reportState, changedParts, PART_LABEL } from "./js/report-state.js";
   import { loadMissionMedia, uploadMany, deleteMedia, thumbsHtml, bindThumbs, pickFiles,
            checkFile, fmtSize } from "./js/media.js";
   import { esc, KINDS, PILOT_ROLES } from "./js/missions.js";
@@ -645,10 +645,8 @@
       .sort((a, b) => LAND_ROLES.indexOf(a.position.toUpperCase()) - LAND_ROLES.indexOf(b.position.toUpperCase()) || (a.sort_order || 0) - (b.sort_order || 0))
       .forEach(c => { if (!c.crew_member_id || !landPilots.some(p => p.id === c.crew_member_id))
         landPilots.push({ id: c.crew_member_id || null, role: c.position, name: c.crew_name.trim() }); });
-    // landMap: null = ยังไม่ได้รัน migration_51
     const landBox = document.getElementById("landBox");
-    if (landMap === null) landBox.innerHTML = `<div class="hint">ยังบันทึกจำนวน landing ไม่ได้ — ต้องรัน db/migration_51_mission_landings.sql ก่อน</div>`;
-    else if (!landPilots.length) landBox.innerHTML = `<div class="hint">ภารกิจนี้ยังไม่มีนักบินในลูกเรือ</div>`;
+    if (!landPilots.length) landBox.innerHTML = `<div class="hint">ภารกิจนี้ยังไม่มีนักบินในลูกเรือ</div>`;
     else {
       landBox.innerHTML = landPilots.map((p, i) => `
         <div class="land-row${p.id ? "" : " nolink"}">
@@ -677,7 +675,7 @@
     document.getElementById("sfPilots").textContent = pilotNames.join(", ") || "-";
     document.getElementById("sfRoute").textContent = m.route || "-";
 
-    // id = บันทึกแล้ว · newId = เลขที่เตรียมไว้ให้รายการใหม่ (saveSafety)
+    // id = บันทึกแล้ว · newId = เลขที่เตรียมไว้ให้รายการใหม่ (กดบันทึกซ้ำไม่เกิดแถวซ้ำ)
     let safety = savedSafety.map(s => ({
       id: s.id, occurred_time: s.occurred_time || "", description: s.description || "", pending: [] }));
     const safetyBox = document.getElementById("safetyBox");
@@ -771,60 +769,60 @@
       }
       lock(true); say("", "");
       try { await saveAll(dsys); }
-      catch (e) { console.error(e); say("บันทึกไม่ครบ: " + why(e) + " — กดบันทึกรายงานอีกครั้งได้ รายการจะไม่ซ้ำ"); }
+      catch (e) { console.error(e); say("เกิดข้อผิดพลาด: " + why(e) + " — กดบันทึกรายงานอีกครั้งได้ รายการจะไม่ซ้ำ"); }
       finally { lock(false); }
     });
 
     async function saveAll(dsys) {
-      // 1) อ่านค่าล่าสุดก่อนเขียน — มีคนอื่นแก้ = หยุดตรงนี้ ยังไม่เขียนอะไรเลย
-      let now;
-      try { now = await loadReportState(missionId); }
-      catch (e) { return say("ยังไม่ได้บันทึก: ตรวจข้อมูลล่าสุดไม่สำเร็จ ลองกดบันทึกอีกครั้ง (" + why(e) + ")"); }
-      const parts = changedParts(now.state, base, mine).map((p) => PART_LABEL[p]);
-      // รายงานอันตรายที่กำลังจะลบ มีไฟล์ที่คนอื่นเพิ่งแนบ
-      const seen = new Set(media.map((x) => x.id)), kept = new Set(safety.map((s) => s.id || s.newId));
-      if (!mediaStale && now.files.some((f) => !kept.has(f.safety_report_id) && !seen.has(f.id))) parts.push("ไฟล์แนบของรายงานอันตราย");
-      if (parts.length) {
-        document.getElementById("conflictParts").textContent = parts.join(" · ");
-        conflictBox.hidden = false; conflictBox.scrollIntoView({ behavior: "smooth", block: "center" });
-        return say("ยังไม่ได้บันทึก: มีคนแก้รายงานนี้ไปก่อนแล้ว");
-      }
-      if (!dsys.length) {                               // เลือก "ไม่มีข้อขัดข้อง" → เทียบกับรายการล่าสุด
-        await refreshDisc();
-        if (!discList) {
-          document.getElementById("discList").scrollIntoView({ behavior: "smooth", block: "center" });
-          return say("ยังไม่ได้บันทึก: โหลดรายการข้อขัดข้องไม่สำเร็จ จึงยังยืนยัน \"ไม่มีข้อขัดข้อง\" ไม่ได้ — กดบันทึกอีกครั้งเพื่อลองใหม่");
+      let now, d, res;
+      for (let round = 1; ; round++) {
+        // 1) อ่านค่าล่าสุดก่อนเขียน — มีคนอื่นแก้ = หยุดตรงนี้ ยังไม่เขียนอะไรเลย
+        try { now = await loadReportState(missionId); }
+        catch (e) { return say("ยังไม่ได้บันทึก: ตรวจข้อมูลล่าสุดไม่สำเร็จ ลองกดบันทึกอีกครั้ง (" + why(e) + ")"); }
+        const parts = changedParts(now.state, base, mine).map((p) => PART_LABEL[p]);
+        // รายงานอันตรายที่กำลังจะลบ มีไฟล์ที่คนอื่นเพิ่งแนบ
+        const seen = new Set(media.map((x) => x.id)), kept = new Set(safety.map((s) => s.id || s.newId));
+        if (!mediaStale && now.files.some((f) => !kept.has(f.safety_report_id) && !seen.has(f.id))) parts.push("ไฟล์แนบของรายงานอันตราย");
+        if (parts.length) {
+          document.getElementById("conflictParts").textContent = parts.join(" · ");
+          conflictBox.hidden = false; conflictBox.scrollIntoView({ behavior: "smooth", block: "center" });
+          return say("ยังไม่ได้บันทึก: มีคนแก้รายงานนี้ไปก่อนแล้ว");
         }
-        if (discList.length && !confirm("เลือก \"ไม่มีข้อขัดข้อง\" แต่มีรายการข้อขัดข้องบันทึกไว้ — บันทึกต่อ?")) return;
-      }
+        if (round === 1 && !dsys.length) {              // เลือก "ไม่มีข้อขัดข้อง" → เทียบกับรายการล่าสุด
+          await refreshDisc();
+          if (!discList) {
+            document.getElementById("discList").scrollIntoView({ behavior: "smooth", block: "center" });
+            return say("ยังไม่ได้บันทึก: โหลดรายการข้อขัดข้องไม่สำเร็จ จึงยังยืนยัน \"ไม่มีข้อขัดข้อง\" ไม่ได้ — กดบันทึกอีกครั้งเพื่อลองใหม่");
+          }
+          if (discList.length && !confirm("เลือก \"ไม่มีข้อขัดข้อง\" แต่มีรายการข้อขัดข้องบันทึกไว้ — บันทึกต่อ?")) return;
+        }
 
-      // 2) จำไว้ว่ากำลังจะเขียนอะไร — ถ้าล้มกลางทาง รอบหน้าจะรู้ว่าแถวที่เข้าไปแล้วเป็นของหน้านี้เอง
-      base = now.state;
-      safety.forEach((s) => { if (!s.id && now.safetyIds.includes(s.newId)) s.id = s.newId; });   // เข้าฐานแล้วแต่คำตอบหาย
-      const clean = legs.filter(l => (l.from_point||"").trim() || (l.to_point||"").trim() || Number(l.hours));
-      const legSum = clean.reduce((s, l) => s + (Number(l.hours) || 0), 0);
-      const total = legSum > 0 ? legSum : legacyTotal;          // ไม่มี ชม.รายขา → คงยอดเดิมของรายงานเก่า (ถ้ามี)
-      const result = resultSel.value, remarks = document.getElementById("remarks").value.trim();
-      const extra = { result, parking_return: document.getElementById("parkRet").value.toUpperCase().trim(),
-                      rest_kind: vipMode ? restSel.value : "training", defect_systems: dsys };
-      const lands = landList();
-      mine = reportState({ legs: clean, report: { remarks, ...extra },
-        landings: landMap && lands.map((x) => [x.crew_member_id, Math.min(99, x.landings)]),
-        safety: safety.filter((s) => (s.description || "").trim()).map((s) => ({ id: s.id || s.newId,
-          occurred_time: (s.occurred_time || "").trim(), description: s.description.trim() })) });
+        // 2) จำไว้ว่ากำลังจะเขียนอะไร — ถ้าคำตอบหายระหว่างทาง รอบหน้าจะรู้ว่าค่าในฐานเป็นของหน้านี้เอง
+        d = {
+          legs: legs.filter(l => (l.from_point||"").trim() || (l.to_point||"").trim() || Number(l.hours)).map(legRow),
+          report: { result: resultSel.value, remarks: document.getElementById("remarks").value.trim(),
+                    parking_return: document.getElementById("parkRet").value.toUpperCase().trim(),
+                    rest_kind: vipMode ? restSel.value : "training", defect_systems: dsys },
+          landings: landList().filter((x) => x.landings > 0).map((x) => ({ ...x, landings: Math.min(99, x.landings) })),
+          // รายการใหม่ที่ไม่มีลักษณะเหตุการณ์จะไม่ถูกเก็บ
+          safety: safety.filter((s) => (s.description || "").trim()).map((s) => ({ id: s.id || s.newId,
+            occurred_time: (s.occurred_time || "").trim(), description: s.description.trim() })),
+        };
+        base = now.state;
+        mine = reportState({ ...d, landings: d.landings.map((x) => [x.crew_member_id, x.landings]) });
 
-      // 3) เขียน
-      const legErr = await replaceLegs(missionId, clean);
-      if (legErr) return say("บันทึกขาไม่สำเร็จ: " + why(legErr));
-      const repErr = await saveReport(missionId, total, remarks, extra);
-      if (repErr && !repErr.warning) return say("บันทึกรายงานไม่สำเร็จ: " + why(repErr));
-      if (landMap !== null) {
-        const ldErr = await saveLandings(missionId, lands);
-        if (ldErr) return say("บันทึก ชม.แล้ว แต่จำนวน landing ไม่สำเร็จ: " + why(ldErr));
+        // 3) เขียนทุกส่วนในคำสั่งเดียว
+        res = await savePostFlight(missionId, now.stamp, d);
+        if (res.error) return say("บันทึกไม่สำเร็จ: " + why(res.error) + " — สิ่งที่กรอกยังอยู่ กดบันทึกอีกครั้งได้");
+        if (!res.conflict) break;
+        // มีคนบันทึกแทรกระหว่างตรวจกับเขียน → วนไปอ่านใหม่ จะรู้ว่าส่วนไหนเปลี่ยน
+        if (round === 3) return say("ยังไม่ได้บันทึก: มีคนกำลังแก้รายงานนี้อยู่ รอสักครู่แล้วกดบันทึกอีกครั้ง");
       }
-      const { error: sfErr, warning: sfWarn } = await saveSafety(missionId, safety, now.safetyIds);
-      if (sfErr) return say("บันทึก ชม.แล้ว แต่รายงานอันตรายไม่สำเร็จ: " + why(sfErr));
       base = mine; mine = null;                         // ครบแล้ว = ค่าตั้งต้นใหม่ของหน้านี้
+      safety.forEach((s) => { if ((s.description || "").trim()) s.id ||= s.newId; });
+      const legSum = d.legs.reduce((s, l) => s + l.hours, 0);
+      const total = legSum > 0 ? legSum : legacyTotal;          // ไม่มี ชม.รายขา → คงยอดเดิมของรายงานเก่า (ถ้ามี)
+      const { result, parking_return: parking } = d.report;
 
       // 4) ไฟล์ที่เลือกไว้กับรายการใหม่ → อัปโหลดหลังได้ id · รายการว่าง (ไม่ได้เก็บ) ตัดทิ้ง
       const upErrs = [], pendingN = safety.reduce((n, s) => n + s.pending.length, 0);
@@ -837,12 +835,12 @@
       }
       safety = safety.filter(s => s.id);
       await reloadMedia(); renderSafety();
-      lastSum = { result, total, parking: extra.parking_return };
+      lastSum = { result, total, parking };
       showSummary();
 
       const warns = [upErrs.length ? "อัปโหลดไม่สำเร็จ: " + upErrs.join(" · ") : "",
         skipped ? `ไฟล์ของรายงานอันตรายที่ไม่ได้กรอกลักษณะเหตุการณ์ (${skipped} รายการ) ไม่ถูกเก็บ` : "",
-        sfWarn, mediaStale && pendingN ? STALE_MSG : "", repErr?.warning].filter(Boolean);
+        res.warning, mediaStale && pendingN ? STALE_MSG : ""].filter(Boolean);
       if (warns.length) return say("บันทึกรายงานแล้ว · " + warns.join(" · "));
       say(`✓ บันทึกแล้ว · ${result || "ยังไม่ระบุผล"} · ${fmt(total)} ชม.${safety.length ? ` · รายงานอันตราย ${safety.length} รายการ` : ""} — กระจายไปลูกเรือและเครื่องอัตโนมัติ`, "ok");
     }
